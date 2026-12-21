@@ -16,6 +16,13 @@ public class Vmrun
         var cmdList = cmd.ToList();
         // VMs of the "My Computer" library are plain paths and are driven in local Workstation mode (-T ws); "[datastore] x/x.vmx" ids are shared VMs
         bool isLocal = local ?? cmdList.Skip(1).Any(a => a.EndsWith(".vmx", StringComparison.OrdinalIgnoreCase) && !a.StartsWith("["));
+        // When the shared-VM connection of vmrun is not usable (Workstation 15 answers "operation not supported"), shared VMs are driven
+        // through local mode with their file path: the Workstation sharing service accepts that.
+        if (local != false && !isLocal && !SharedUsable && cmdList.Skip(1).Any(a => a.StartsWith("[")))
+        {
+            cmdList = cmdList.Select((a, i) => i > 0 && a.StartsWith("[") ? ToFsPath(a) : a).ToList();
+            isLocal = true;
+        }
         var psi = new ProcessStartInfo(_s.VmrunPath)
         {
             RedirectStandardOutput = true, RedirectStandardError = true,
@@ -70,7 +77,7 @@ public class Vmrun
         if (c != 0)
         {
             _sharedNote = $"shared VM host not reachable (exit {c}): " + (string.IsNullOrWhiteSpace(o) ? "no answer" : o.Replace("\r", "").Replace("\n", " | "));
-            _sharedDownUntil = DateTime.Now.AddMinutes(10);     // do not wait 20 s on every call
+            _sharedDownUntil = DateTime.Now.AddMinutes(o.Contains("not supported", StringComparison.OrdinalIgnoreCase) ? 720 : 10);     // do not wait 20 s on every call; "not supported" will not fix itself
             _log.Log("vmrun " + verb + " (shared): " + _sharedNote + "  - using local Workstation VMs only for the next 10 minutes");
             return null;
         }
@@ -89,6 +96,9 @@ public class Vmrun
             _log.Log($"vmrun -T ws list failed (exit {c}): {o}");
         }
         else all.AddRange(ParseVmx(o));
+        if (shared == null && _s.UseSharedHost)
+            try { foreach (var id in HostdInventory(_s.Datastores)) if (id.StartsWith("[") && ProbeRunning(id)) all.Add(id); }
+            catch (Exception ex) { _log.Log("could not check shared VMs: " + ex.Message); }
         var l = all.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (l.Count == 0 && !o.Contains("Total running VMs: 0")) _log.Log("vmrun list returned no .vmx lines. Raw answer: " + (string.IsNullOrWhiteSpace(o) ? "(empty)" : o.Replace("\r", "").Replace("\n", " | ")));
         return l;
@@ -109,6 +119,24 @@ public class Vmrun
         }
         catch (Exception ex) { _log.Log("could not read hostd inventory: " + ex.Message); }
         return all.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>"[standard] folder/name.vmx" to the real file path, using the service datastores and the settings.</summary>
+    public string ToFsPath(string id)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(id, @"^\[(?<ds>[^\]]+)\]\s*(?<rel>.+)$");
+        if (!m.Success) return id;
+        Dictionary<string, string> ds; try { ds = HostdDatastores(); } catch { ds = new(StringComparer.OrdinalIgnoreCase); }
+        if (!ds.TryGetValue(m.Groups["ds"].Value, out var root) && !_s.Datastores.TryGetValue(m.Groups["ds"].Value, out root)) return id;
+        return Path.Combine(root, m.Groups["rel"].Value.Replace(@"/", @"\"));
+    }
+
+    /// <summary>True when a VM that the "My Computer" list cannot show (a shared VM) is powered on: asks vmrun about its tools state, which fails for a VM that is off.</summary>
+    bool ProbeRunning(string id)
+    {
+        var (c, o) = Exec(new[] { "checkToolsState", id }, 20, quiet: true);
+        if (c == -2) return true;              // no answer in time: assume it is running (never copy a possibly running VM)
+        return c == 0 && !o.Contains("not powered on", StringComparison.OrdinalIgnoreCase) && !o.Contains("Error", StringComparison.OrdinalIgnoreCase);
     }
 
     static string HostdDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "VMware", "hostd");
@@ -177,8 +205,11 @@ public class Vmrun
             catch { }
         return res;
     }
-    public bool IsRunning(string id) =>
-        ListRunning().Any(r => string.Equals(r, id, StringComparison.OrdinalIgnoreCase));
+    public bool IsRunning(string id)
+    {
+        if (id.StartsWith("[") && !SharedUsable) return ProbeRunning(id);     // one quick question instead of listing everything
+        return ListRunning().Any(r => string.Equals(r, id, StringComparison.OrdinalIgnoreCase));
+    }
 
     public string ToolsState(string id)
     {
@@ -227,6 +258,12 @@ public class Vmrun
         catch { return false; }
     }
 }
+
+
+
+
+
+
 
 
 
