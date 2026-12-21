@@ -1,0 +1,21 @@
+# build output
+src/bin/
+src/obj/
+dist/
+
+# machine-specific state, secrets and logs
+settings.json
+logs/
+run.lock
+
+# unrelated helper scripts in this folder
+Span-Claude.bat
+Span-Window.ps1
+
+# local test data and scratch
+tests/datastore/
+tests/dest/
+tests/loose/
+tests/running.txt
+tests/state.txt
+*.png

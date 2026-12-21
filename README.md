@@ -1,0 +1,92 @@
+# White Coat Foundry - VM Backup Utility
+
+Backs up your VMware Workstation 15 **shared VMs** to a local drive with the least downtime possible.
+One portable file: `WCF-VM-Backup.exe` (self-contained .NET 8, no installer). Windows Server 2016 / 2022, x64.
+
+## ELI5: how to use it
+
+1. **Copy** `WCF-VM-Backup.exe` to a folder on the server (e.g. `D:\Tools\VMBackup`). It will create `settings.json` and a `logs` folder right next to itself.
+2. **Run it** (right-click, Run as administrator).
+3. Fill in the top box:
+   - **Backup destination**: a folder on a *different* drive from your VMs. UNC/mapped shares are not recommended for scheduled runs.
+   - **vmrun.exe**: usually already right.
+   - **Host user / password**: the Windows login that VMware Workstation Server uses for shared VMs. The password is stored encrypted (DPAPI, machine scope), never in plain text.
+4. Click **Refresh VMs**. Every VM VMware knows about appears in the list.
+5. **Decide each VM** in the *Status* column:
+   - **Protected** = on the whitelist, backed up every run.
+   - **Ignored** = temporary / lab / not essential, skipped (old backups are kept).
+   - **New** (yellow) = just discovered. It gets **one** safety backup, then waits for you to choose Protected or Ignored. The *Notes / hints* column tells you why a VM may be temporary (name like `tmp-*`, many snapshots, no VMware Tools...).
+   - Optional **Expires**: a Protected VM flips to Ignored after that date (for short projects).
+6. Click **Dry run** first. It lists everything it *would* do (stop, copy, verify, start) and changes nothing. Read the log.
+7. Tick the VMs in **Run now** and click **Back up ticked VMs**.
+8. Optional: **Schedule...** creates a Windows Task Scheduler job (default Sunday 02:00, runs as SYSTEM, so run the app as Administrator to create it). **Email alerts...** is off by default.
+
+Click **About** to see the version and what the tool does.
+
+## Wizard and advanced view
+
+The app opens in the **wizard** (switch with *Advanced view* / *Wizard view*; the choice is remembered). Both views use the same `settings.json`.
+
+1. **VMs** - shared VMs from VMware first. *Find more VMs on disk...* scans drives you choose for `.vmx` files VMware does not list, skipping locations you exclude. Disk-found VMs are never stopped or started and are refused if `.lck` files exist. *Connection...* sets vmrun and host login.
+2. **Destination** - folder, copies to keep, free-space verdict, and a small disk check: Windows drive health (wear, temperature, uncorrected errors, SMART-style status where the disk exposes it) plus a write/read-back test with a temporary file that is deleted afterwards. A red result blocks *Next* unless you tick the override.
+3. **Schedule** - optional recurring job (every day or one weekday) with an *allowed window*. A scheduled run will not start a VM it expects cannot finish before the window closes (it learns your disk speed from earlier backups; the first run is allowed). 12:00 AM is midnight, 12:00 PM is noon. Creating the job needs Administrator rights.
+4. **Options** - turn VMs back on after backup (on by default; switching it off asks for confirmation), checksum of `.vmdk` files (CRC32 fast or SHA-256 strongest, off by default), shutdown timeout, hard power-off (off by default).
+5. **Review** - *Dry run*, *Save settings*, or *Save and back up now* (opens the transfer window).
+
+## Look and feel
+
+- **Day / night mode:** click the sun/moon switch at the top right. With no choice made it follows Windows' app theme; your choice is saved in `settings.json` (`ThemeChoice`: `auto`, `day`, `night`).
+- **Space check:** under the destination box. It updates when you pick a folder, tick VMs or refresh. Green = all kept copies fit, amber = this run fits but not every kept copy, or tight, red = not enough room or the destination is inside a VM folder.
+- **Transfer window:** opens on a real run (not a dry run). Shows the step (Shutdown, Copy, Verify, Restart), progress, speed, time remaining, a throughput graph, the queue and a running log. *Pause* freezes the copy (the VM stays off); *Cancel after this VM* lets the current VM finish and restart, then skips the rest. Progress is measured from what has landed in the destination, since robocopy cannot report bytes inside one file.
+
+## What happens to each VM
+
+1. Free-space check (skip the VM if there is no room, size + 5% headroom, min 1 GB).
+2. `vmrun stop soft`, wait up to the timeout (default 5 min). Hard stop only if you enabled it.
+3. Confirm the VM is off and no `.lck` folders remain. If not: **refuse**, do not copy.
+4. `robocopy /MIR /R:2 /W:5` to `<dest>\<VMname>\<yyyyMMdd-HHmm>\` with a log in `logs\`.
+5. Verify file count and total size (optional SHA-256 of every `.vmdk`).
+6. Start the VM again (`vmrun start nogui`) and wait until it answers ping (or a TCP port, e.g. 22).
+7. Retention: keep the last N *verified* backups (default 3); older ones are deleted only after the new one verified.
+
+VMs that were already powered off stay off. A VM that was running is **always** started again, even after an error.
+
+## Safety
+
+- Source files are never deleted or modified. The destination is refused if it is inside, or contains, a VM folder.
+- Only folders named `yyyyMMdd-HHmm` that carry a verified marker file are ever deleted by retention.
+- A lock file prevents two runs at once.
+- SHA-256 compares source and copy while the VM is still off, so it **adds downtime**. Off by default.
+
+## Command line
+
+```
+WCF-VM-Backup.exe --run         scheduled/headless backup (Protected VMs + one-off for New ones)
+WCF-VM-Backup.exe --dry-run     show what would happen, change nothing
+WCF-VM-Backup.exe --list-new    refresh the VM list and print states
+```
+Exit code 0 = no failures.
+
+## Settings (`settings.json`)
+
+Key items: `Destination`, `ShutdownTimeoutSec`, `AllowHardStop`, `VerifyHash`, `RetentionCount`, `BootWaitSec`, `TempNamePatterns`, `Datastores`, and per-VM `Order`, `Retention`, `VerifyHash`, `ProbeHost`, `ProbePort` (0 = ping), `Expires`.
+Shared VMs are listed by vmrun as `[standard] name/name.vmx`; `Datastores` maps `standard` to its folder (default `C:\ProgramData\VMware\VMware Workstation\Shared VMs`). **Check this matches your server.**
+
+## Troubleshooting
+
+- *"vmrun list failed"*: check Host URL, user and password, and that the **VMware Workstation Server** service is running.
+- *"did not shut down cleanly"*: VMware Tools missing or the guest is hung. Fix the guest, or enable hard stop (risk of data loss).
+- *Guest never answers*: Windows guests often block ping. Set `ProbePort` (e.g. 3389 or 22) for that VM.
+- Scheduled runs use SYSTEM: use a local drive or UNC path, not a mapped letter.
+
+## Build
+
+```
+cd src
+dotnet publish -c Release -o ..\dist
+```
+Requires the .NET 8 SDK. Output: `dist\WCF-VM-Backup.exe`.
+
+## Known limits
+
+Tested here only against a fake `vmrun` (`tests\fake-vmrun.cmd`) on Windows 10. Real WS15 output (`list`, `listRegisteredVM`, datastore path form) must be confirmed on your server with a **Dry run** first. The mail path was not tested.

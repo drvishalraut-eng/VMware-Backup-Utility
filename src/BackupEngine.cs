@@ -1,0 +1,495 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace WhiteCoatFoundry.VmBackup;
+
+public record VmResult(string Name, string Status, string Message);   // Status: OK / FAILED / SKIPPED
+
+public class RunSummary
+{
+    public List<VmResult> Results { get; } = new();
+    public int Failures => Results.Count(r => r.Status == "FAILED");
+    public List<string> Unreviewed { get; } = new();
+    public List<string> Warnings { get; } = new();
+}
+
+public class QueueItem { public string Name = ""; public long Bytes; public string Status = "Waiting"; }
+
+/// <summary>Snapshot of what the run is doing, raised about once a second while copying.</summary>
+public class TransferInfo
+{
+    public int Index, Count;
+    public string Vm = "", Phase = "";      // Phase: Shutdown / Copy / Verify / Restart / Done
+    public long Copied, Need;
+    public List<QueueItem> Queue = new();
+}
+
+public class BackupEngine
+{
+    public const string Marker = "_wcf-backup.ok";
+    readonly AppSettings _s;
+    readonly RunLogger _log;
+    readonly Vmrun _vm;
+    public volatile bool CancelRequested;
+
+    // ---- progress for the transfer window
+    public event Action<TransferInfo>? Transfer;
+    readonly List<QueueItem> _queue = new();
+    int _idx; string _curVm = "", _phase = ""; long _need;
+    volatile Process? _rc;
+
+    void Emit(string? phase = null, long copied = 0)
+    {
+        if (phase != null) _phase = phase;
+        var h = Transfer; if (h == null) return;
+        TransferInfo t;
+        lock (_queue) t = new TransferInfo { Index = _idx, Count = _queue.Count, Vm = _curVm, Phase = _phase, Copied = copied, Need = _need, Queue = _queue.Select(q => new QueueItem { Name = q.Name, Bytes = q.Bytes, Status = q.Status }).ToList() };
+        try { h(t); } catch { }
+    }
+
+    void SetStatus(string name, string status) { lock (_queue) { var q = _queue.FirstOrDefault(x => x.Name == name); if (q != null) q.Status = status; } }
+
+    [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr h);
+    [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr h);
+
+    /// <summary>Pauses or resumes the copy in progress. The VM stays off while paused.</summary>
+    public void SetPaused(bool pause)
+    {
+        var p = _rc;
+        if (p == null) return;
+        try
+        {
+            if (p.HasExited) return;
+            int st = pause ? NtSuspendProcess(p.Handle) : NtResumeProcess(p.Handle);
+            if (st != 0) { _log.Log($"  pause/resume failed (NTSTATUS 0x{st:X8})"); return; }
+            _log.Log(pause ? "  copy paused by user (VM stays off)" : "  copy resumed");
+        }
+        catch (Exception ex) { _log.Log("  pause/resume failed: " + ex.Message); }
+    }
+
+    public BackupEngine(AppSettings s, RunLogger log) { _s = s; _log = log; _vm = new Vmrun(s, log); }
+
+    // ---------------- discovery & whitelist ----------------
+
+    public string ResolvePath(string id)
+    {
+        var m = Regex.Match(id, @"^\[(?<ds>[^\]]+)\]\s*(?<rel>.+)$");
+        if (!m.Success) return id;
+        return _s.Datastores.TryGetValue(m.Groups["ds"].Value, out var root)
+            ? Path.Combine(root, m.Groups["rel"].Value.Replace('/', '\\'))
+            : id;
+    }
+
+    public List<VmEntry> Discover()
+    {
+        var running = _vm.ListRunning();
+        var all = running.Concat(_vm.ListRegistered()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var now = DateTime.Now;
+        foreach (var id in all)
+        {
+            var e = _s.Vms.FirstOrDefault(v => string.Equals(v.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (e == null)
+            {
+                e = new VmEntry { Id = id, FirstSeen = now, State = VmState.New };
+                _s.Vms.Add(e);
+                _log.Log($"NEW VM discovered: {id}  (state: New, awaiting your decision)");
+            }
+            e.Name = Path.GetFileNameWithoutExtension(id.Replace('/', '\\'));
+            e.FsVmx = ResolvePath(id);
+            e.LastSeen = now;
+            e.Missing = false;
+            e.Running = running.Contains(id, StringComparer.OrdinalIgnoreCase);
+        }
+        foreach (var e in _s.Vms.Where(v => v.Unregistered))   // found by disk scan: VMware does not know them
+        {
+            e.FsVmx = e.Id; e.Name = Path.GetFileNameWithoutExtension(e.Id); e.Running = false; e.Missing = !File.Exists(e.Id);
+        }
+        foreach (var e in _s.Vms.Where(v => !v.Unregistered && !all.Contains(v.Id, StringComparer.OrdinalIgnoreCase)))
+        {
+            e.Missing = true; e.Running = false;
+            if (e.State == VmState.Protected) _log.Log($"WARNING: protected VM no longer listed by VMware: {e.Name} ({e.Id})");
+        }
+        foreach (var e in _s.Vms.Where(v => v.State == VmState.Protected && v.Expires is { } d && d.Date < now.Date))
+        {
+            e.State = VmState.Ignored;
+            _log.Log($"EXPIRED: {e.Name} reached its expiry date and is now Ignored (existing backups are kept).");
+        }
+        return _s.Vms;
+    }
+
+    public List<string> Hints(VmEntry e)
+    {
+        var h = new List<string>();
+        foreach (var p in _s.TempNamePatterns)
+        {
+            var rx = "^" + Regex.Escape(p).Replace("\\*", ".*").Replace("\\?", ".") + "$";
+            if (Regex.IsMatch(e.Name, rx, RegexOptions.IgnoreCase)) { h.Add($"name matches '{p}' (looks temporary)"); break; }
+        }
+        var fs = e.FsVmx;
+        if (Regex.IsMatch(fs, @"\\(Temp|Desktop|Downloads)\\", RegexOptions.IgnoreCase)) h.Add("stored in a temp/desktop/downloads folder");
+        try
+        {
+            if (File.Exists(fs) && File.GetCreationTime(fs) > DateTime.Now.AddDays(-7)) h.Add("created in the last 7 days");
+        }
+        catch { }
+        if (!File.Exists(fs)) h.Add("vmx file not found on disk - cannot be backed up");
+        else if (e.Running)
+        {
+            var t = _vm.ToolsState(e.Id);
+            if (!t.Equals("running", StringComparison.OrdinalIgnoreCase)) h.Add($"VMware Tools state '{t}' - soft shutdown may fail");
+        }
+        try
+        {
+            var dir = Path.GetDirectoryName(fs);
+            if (dir != null && Directory.Exists(dir) && Directory.GetFiles(dir, "*.vmsn").Length > 3) h.Add("many snapshots - large backup");
+        }
+        catch { }
+        return h;
+    }
+
+    // ---------------- main run ----------------
+
+    bool _honorWindow;
+
+    /// <param name="honorWindow">scheduled runs: only start a VM that should finish inside the allowed window</param>
+    public RunSummary Run(bool dry, ISet<string>? onlyIds = null, bool honorWindow = false)
+    {
+        _honorWindow = honorWindow && _s.Schedule.WindowEnabled;
+        var sum = new RunSummary();
+        _log.Log($"=== White Coat Foundry VM Backup {(dry ? "DRY-RUN" : "RUN")} started ===");
+
+        using var lockFile = AcquireLock();
+        if (lockFile == null) { sum.Results.Add(new("(run)", "FAILED", "another backup run is already active")); _log.Log("Another run is active. Exiting."); return sum; }
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(_s.Destination)) throw new InvalidOperationException("No destination folder configured.");
+            if (!File.Exists(_s.VmrunPath)) throw new InvalidOperationException("vmrun not found at: " + _s.VmrunPath);
+            Discover();
+            _s.Save();
+
+            var targets = _s.Vms
+                .Where(v => !v.Missing || onlyIds != null)
+                .Where(v => onlyIds != null ? onlyIds.Contains(v.Id)
+                    : v.State == VmState.Protected || (v.State == VmState.New && !v.FirstBackupDone))
+                .OrderBy(v => v.Order).ThenBy(v => v.Name).ToList();
+
+            foreach (var v in _s.Vms.Where(v => v.State == VmState.New && v.FirstBackupDone))
+                sum.Unreviewed.Add(v.Name + " (already backed up once - please mark Protected or Ignored)");
+
+            _log.Log($"Targets: {(targets.Count == 0 ? "none" : string.Join(", ", targets.Select(t => t.Name + (t.State == VmState.New ? " [new, one-off]" : ""))))}");
+            foreach (var v in _s.Vms.Where(v => v.State == VmState.Ignored)) _log.Log($"Ignored: {v.Name}");
+
+            if (Transfer != null)
+                lock (_queue)
+                {
+                    _queue.Clear();
+                    foreach (var t in targets)
+                        _queue.Add(new QueueItem { Name = t.Name, Bytes = File.Exists(t.FsVmx) ? DirSize(Path.GetDirectoryName(t.FsVmx)!) : 0 });
+                }
+
+            int n = 0;
+            foreach (var t in targets)
+            {
+                _idx = ++n; _curVm = t.Name; _need = 0;
+                if (CancelRequested) { sum.Results.Add(new(t.Name, "SKIPPED", "run cancelled")); SetStatus(t.Name, "Skipped"); continue; }
+                SetStatus(t.Name, "Active"); Emit("Shutdown");
+                VmResult r;
+                try { r = BackupOne(t, dry); }
+                catch (Exception ex) { r = new(t.Name, "FAILED", "unexpected error: " + ex.Message); _log.Log("  ERROR " + ex); }
+                sum.Results.Add(r);
+                SetStatus(t.Name, r.Status == "OK" ? "Done" : r.Status == "FAILED" ? "Failed" : "Skipped");
+                Emit("Done", r.Status == "OK" ? _need : 0);
+                _log.Log($"RESULT {t.Name}: {r.Status} - {r.Message}");
+                _s.Save();
+            }
+        }
+        catch (Exception ex)
+        {
+            sum.Results.Add(new("(run)", "FAILED", ex.Message));
+            _log.Log("RUN ERROR: " + ex.Message);
+        }
+
+        _log.Log("=== Summary ===");
+        foreach (var r in sum.Results) _log.Log($"  {r.Status,-8} {r.Name}: {r.Message}");
+        foreach (var u in sum.Unreviewed) _log.Log("  REVIEW   " + u);
+        _log.Log($"=== finished, {sum.Failures} failure(s) ===");
+        if (!dry) Mailer.SendIfNeeded(_s, _log, sum);
+        return sum;
+    }
+
+    FileStream? AcquireLock()
+    {
+        try { return new FileStream(Path.Combine(AppSettings.BaseDir, "run.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
+        catch { return null; }
+    }
+
+    // ---------------- one VM ----------------
+
+    VmResult BackupOne(VmEntry e, bool dry)
+    {
+        _log.Log($"--- {e.Name} ---");
+        if (!File.Exists(e.FsVmx)) return new(e.Name, "FAILED", "vmx file not found: " + e.FsVmx);
+        var src = Path.GetDirectoryName(e.FsVmx)!;
+        var vmDest = Path.Combine(_s.Destination, Sanitize(Path.GetFileName(src)));
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
+        var dst = Path.Combine(vmDest, stamp);
+
+        // Safety: destination must never overlap the source
+        if (Overlaps(src, _s.Destination)) return new(e.Name, "FAILED", "destination overlaps the VM folder - refused");
+        if (Directory.Exists(dst)) return new(e.Name, "SKIPPED", "backup folder for this minute already exists: " + dst);
+
+        // Free-space check
+        long need = DirSize(src);
+        _need = need;
+        long headroom = Math.Max(1L << 30, need / 100 * _s.FreeSpaceHeadroomPct);
+        long free = FreeBytes(_s.Destination);
+        _log.Log($"  size {Gb(need)} GB, free on destination {(free < 0 ? "unknown" : Gb(free) + " GB")}, headroom {Gb(headroom)} GB");
+        if (free >= 0 && free < need + headroom) return new(e.Name, "SKIPPED", $"not enough free space (need {Gb(need + headroom)} GB, have {Gb(free)} GB)");
+
+        // Allowed window: do not start a VM that cannot be back up before the window closes (the VM would stay off).
+        if (_honorWindow)
+        {
+            var why = WindowProblem(need);
+            if (why != null) return new(e.Name, "SKIPPED", why);
+        }
+
+        bool wasRunning = !e.Unregistered && _vm.IsRunning(e.Id);
+        _log.Log($"  VM is {(wasRunning ? "running" : e.Unregistered ? "not registered with VMware (assumed off; refused if .lck files exist)" : "already powered off")}");
+
+        if (dry)
+        {
+            if (wasRunning) _log.Log($"  [DRY-RUN] would: vmrun stop \"{e.Id}\" soft (timeout {_s.ShutdownTimeoutSec}s{(_s.AllowHardStop ? ", then hard" : ", no hard stop")})");
+            _log.Log("  [DRY-RUN] would: confirm off and .lck cleared");
+            _log.Log($"  [DRY-RUN] would: robocopy \"{src}\" \"{dst}\" /MIR /R:2 /W:5");
+            _log.Log($"  [DRY-RUN] would: verify file count + size{(HashOn(e) ? " + " + KindName + " of .vmdk" : "")}");
+            if (wasRunning) _log.Log(_s.RestartAfter ? $"  [DRY-RUN] would: vmrun start \"{e.Id}\" nogui, then wait for guest to answer" : "  [DRY-RUN] would leave the VM powered OFF afterwards (restart option is disabled)");
+            _log.Log($"  [DRY-RUN] would: keep last {e.Retention ?? _s.RetentionCount} verified backups, delete older after success");
+            return new(e.Name, "OK", "dry-run only, nothing changed");
+        }
+
+        string? error = null;
+        bool verified = false;
+        try
+        {
+            Emit("Shutdown");
+            if (wasRunning && !GracefulStop(e)) { error = "VM did not shut down cleanly - refused to copy"; return new(e.Name, "FAILED", error); }
+            if (!WaitLocksClear(src, e)) { error = "VM is off but .lck folders did not clear - refused to copy"; return new(e.Name, "FAILED", error); }
+
+            Directory.CreateDirectory(vmDest);
+            var rcLog = Path.Combine(AppSettings.LogDir, $"robocopy-{Sanitize(e.Name)}-{stamp}.log");
+            _log.Log($"  copying to {dst}  (robocopy log: {rcLog})");
+            Emit("Copy");
+            var sw = Stopwatch.StartNew();
+            int rc = Robocopy(src, dst, rcLog);
+            sw.Stop();
+            if (rc < 8 && need > (256L << 20) && sw.Elapsed.TotalSeconds > 3)
+            {
+                var mbps = need / 1048576.0 / sw.Elapsed.TotalSeconds;
+                _s.LastMBps = _s.LastMBps <= 0 ? mbps : _s.LastMBps * .5 + mbps * .5;
+                _log.Log($"  copy speed {mbps:0} MB/s (planning estimate now {_s.LastMBps:0} MB/s)");
+            }
+            if (rc >= 8) { error = $"robocopy failed (exit {rc}); partial copy left at {dst}"; return new(e.Name, "FAILED", error); }
+
+            Emit("Verify", need);
+            var vr = Verify(src, dst, HashOn(e));
+            if (vr != null) { error = "verification failed: " + vr + $" (partial copy left at {dst})"; return new(e.Name, "FAILED", error); }
+            verified = true;
+            File.WriteAllText(Path.Combine(dst, Marker), JsonSerializer.Serialize(new { vm = e.Name, source = src, finished = DateTime.Now, bytes = need }));
+            _log.Log("  verified OK");
+        }
+        catch (Exception ex) { error = ex.Message; return new(e.Name, "FAILED", ex.Message); }
+        finally
+        {
+            // Always try to bring the VM back, even after an error.
+            if (wasRunning && _s.RestartAfter) { Emit("Restart", _need); RestartVm(e, ref error, verified); }
+            else if (wasRunning) _log.Log("  VM left powered OFF: 'turn VMs back on after backup' is disabled");
+        }
+
+        e.LastBackup = DateTime.Now;
+        if (e.State == VmState.New) { e.FirstBackupDone = true; _log.Log("  one-off backup of NEW VM done - please mark it Protected or Ignored"); }
+        ApplyRetention(vmDest, e.Retention ?? _s.RetentionCount, src);
+        return error == null ? new(e.Name, "OK", dst) : new(e.Name, "FAILED", "backup OK but " + error);
+    }
+
+    void RestartVm(VmEntry e, ref string? error, bool _)
+    {
+        try
+        {
+            if (_vm.IsRunning(e.Id)) { _log.Log("  VM already running, nothing to restart"); return; }
+            _log.Log("  starting VM again");
+            var (c, o) = _vm.Exec(new[] { "start", e.Id, "nogui" }, 180);
+            if (c != 0) { error = (error == null ? "" : error + "; ") + "COULD NOT START VM: " + o; _log.Log("  !! " + error); return; }
+            if (!_vm.WaitForGuest(e, _s.BootWaitSec))
+            {
+                error = (error == null ? "" : error + "; ") + $"VM started but did not answer within {_s.BootWaitSec}s";
+                _log.Log("  !! " + error);
+            }
+        }
+        catch (Exception ex) { error = (error == null ? "" : error + "; ") + "restart error: " + ex.Message; _log.Log("  !! " + error); }
+    }
+
+    bool GracefulStop(VmEntry e)
+    {
+        var deadline = DateTime.Now.AddSeconds(_s.ShutdownTimeoutSec);
+        var (c, o) = _vm.Exec(new[] { "stop", e.Id, "soft" }, _s.ShutdownTimeoutSec);
+        if (c != 0) _log.Log($"  soft stop reported: {o}");
+        while (DateTime.Now < deadline)
+        {
+            if (!_vm.IsRunning(e.Id)) { _log.Log("  VM is off"); return true; }
+            if (c != 0 && c != -2) break;       // soft stop rejected (e.g. no VMware Tools): do not wait the full timeout
+            Thread.Sleep(5000);
+        }
+        if (!_vm.IsRunning(e.Id)) return true;
+        if (!_s.AllowHardStop) { _log.Log("  soft shutdown failed and hard stop is disabled"); return false; }
+        _log.Log("  hard stop enabled - forcing power off");
+        _vm.Exec(new[] { "stop", e.Id, "hard" }, 120);
+        for (int i = 0; i < 12; i++) { if (!_vm.IsRunning(e.Id)) return true; Thread.Sleep(5000); }
+        return false;
+    }
+
+    bool WaitLocksClear(string src, VmEntry e)
+    {
+        for (int i = 0; i < 24; i++)
+        {
+            bool locks = Directory.EnumerateFileSystemEntries(src, "*.lck", SearchOption.AllDirectories).Any();
+            if (!locks && !_vm.IsRunning(e.Id)) { _log.Log("  confirmed off, no .lck left"); return true; }
+            Thread.Sleep(5000);
+        }
+        return false;
+    }
+
+    int Robocopy(string src, string dst, string logFile)
+    {
+        Directory.CreateDirectory(AppSettings.LogDir);
+        var psi = new ProcessStartInfo("robocopy.exe") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        foreach (var a in new[] { src.TrimEnd('\\'), dst.TrimEnd('\\'), "/MIR", "/R:2", "/W:5", "/XJ", "/BYTES", "/TEE", "/LOG+:" + logFile }) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        _rc = p;
+        // Progress: robocopy pre-sizes the destination file, so folder size is useless. Parse its own output instead:
+        // "New File <bytes> <name>" starts a file, "nn.n%" updates it. copied = finished files + share of the current one.
+        long done = 0, cur = 0, shown = 0; double pct = 0;
+        using var mon = new System.Threading.Timer(_ => { try { Emit("Copy", Math.Min(Volatile.Read(ref shown), Math.Max(_need, 1))); } catch { } }, null, 0, 1000);
+        var sb = new System.Text.StringBuilder();
+        var fileRx = new Regex(@"(?:New File|Newer|Older|Changed|Modified|Tweaked)\s+(\d+)\s+\S");
+        var pctRx = new Regex(@"^\s*(\d+(?:\.\d+)?)%\s*$");
+        int ch;
+        while ((ch = p.StandardOutput.Read()) >= 0)
+        {
+            if (ch != '\r' && ch != '\n') { sb.Append((char)ch); continue; }
+            if (sb.Length == 0) continue;
+            var line = sb.ToString(); sb.Clear();
+            var m = fileRx.Match(line);
+            if (m.Success) { done += cur; cur = long.Parse(m.Groups[1].Value); pct = 0; }
+            else if ((m = pctRx.Match(line)).Success) pct = double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            else continue;
+            Volatile.Write(ref shown, done + (long)(cur * pct / 100.0));
+        }
+        p.WaitForExit();
+        _rc = null;
+        _log.Log($"  robocopy exit code {p.ExitCode} (0-7 = success)");
+        return p.ExitCode;
+    }
+
+    string? Verify(string src, string dst, bool hash)
+    {
+        var a = Directory.EnumerateFiles(src, "*", SearchOption.AllDirectories).Select(f => new FileInfo(f)).ToList();
+        var b = Directory.EnumerateFiles(dst, "*", SearchOption.AllDirectories).Select(f => new FileInfo(f)).ToList();
+        long sa = a.Sum(f => f.Length), sb = b.Sum(f => f.Length);
+        _log.Log($"  verify: source {a.Count} files / {sa} bytes, copy {b.Count} files / {sb} bytes");
+        if (a.Count != b.Count) return $"file count differs ({a.Count} vs {b.Count})";
+        if (sa != sb) return $"total size differs ({sa} vs {sb})";
+        if (hash)
+        {
+            foreach (var f in a.Where(f => f.Extension.Equals(".vmdk", StringComparison.OrdinalIgnoreCase)))
+            {
+                var rel = Path.GetRelativePath(src, f.FullName);
+                _log.Log($"  hashing {rel} ...");
+                string h1 = "", h2 = "";
+                Parallel.Invoke(() => h1 = Sum(f.FullName), () => h2 = Sum(Path.Combine(dst, rel)));
+                if (h1 != h2) return $"{KindName} mismatch on {rel}";
+            }
+            _log.Log($"  {KindName} of .vmdk files matches");
+        }
+        return null;
+    }
+
+    bool Crc => _s.ChecksumKind.Equals("crc32", StringComparison.OrdinalIgnoreCase);
+    string KindName => Crc ? "CRC32" : "SHA-256";
+
+    string Sum(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+        if (!Crc) return Convert.ToHexString(SHA256.HashData(fs));
+        var h = new System.IO.Hashing.Crc32(); var buf = new byte[1 << 20]; int n;
+        while ((n = fs.Read(buf, 0, buf.Length)) > 0) h.Append(buf.AsSpan(0, n));
+        return Convert.ToHexString(h.GetCurrentHash());
+    }
+
+    /// <summary>Null if a VM of this size can be backed up now; otherwise the reason it must wait for the next run.</summary>
+    string? WindowProblem(long need)
+    {
+        if (!TimeSpan.TryParse(_s.Schedule.Time, out var start) || !TimeSpan.TryParse(_s.Schedule.WindowEnd, out var end)) return null;
+        var now = DateTime.Now; var tod = now.TimeOfDay;
+        bool inside = start <= end ? tod >= start && tod < end : tod >= start || tod < end;
+        if (!inside) return $"outside the allowed window ({_s.Schedule.Time}-{_s.Schedule.WindowEnd})";
+        var close = now.Date + end; if (close <= now) close = close.AddDays(1);
+        if (_s.LastMBps < 1) return null;                       // no measurement yet: allow, learn the speed from this run
+        var secs = need / 1048576.0 / _s.LastMBps * 1.15 + 180;  // copy + 15% + shutdown/restart overhead
+        if (now.AddSeconds(secs) > close) return $"would need about {TimeSpan.FromSeconds(secs):h\\:mm} h but the window closes at {_s.Schedule.WindowEnd} - left for the next run";
+        return null;
+    }
+
+    // Only deletes OLD BACKUP folders (yyyyMMdd-HHmm with a verified marker) inside this VM's backup folder.
+    void ApplyRetention(string vmDest, int keep, string src)
+    {
+        if (keep < 1) keep = 1;
+        var old = Directory.GetDirectories(vmDest)
+            .Where(d => Regex.IsMatch(Path.GetFileName(d), @"^\d{8}-\d{4}$") && File.Exists(Path.Combine(d, Marker)))
+            .OrderByDescending(d => Path.GetFileName(d)).Skip(keep).ToList();
+        foreach (var d in old)
+        {
+            if (Overlaps(src, d)) { _log.Log("  retention: refused to touch " + d); continue; }
+            try { _log.Log("  retention: deleting old backup " + d); Directory.Delete(d, true); }
+            catch (Exception ex) { _log.Log($"  retention: could not delete {d}: {ex.Message}"); }
+        }
+    }
+
+    // ---------------- helpers ----------------
+
+    bool HashOn(VmEntry e) => e.VerifyHash ?? _s.VerifyHash;
+    static string Gb(long b) => (b / 1073741824.0).ToString("0.0");
+    static string Sanitize(string n) => string.Concat(n.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+
+    static string Norm(string p) => Path.GetFullPath(p).TrimEnd('\\') + "\\";
+    public static bool Overlaps(string a, string b)
+    {
+        var x = Norm(a); var y = Norm(b);
+        return x.StartsWith(y, StringComparison.OrdinalIgnoreCase) || y.StartsWith(x, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static long DirSize(string dir) =>
+        Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } });
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool GetDiskFreeSpaceEx(string dir, out ulong freeToCaller, out ulong total, out ulong totalFree);
+
+    public static long FreeBytes(string path) => DiskSpace(path, out var free, out _) ? free : -1;
+
+    /// <summary>Free and total bytes for the volume holding path (walks up to the first folder that exists).</summary>
+    public static bool DiskSpace(string path, out long free, out long total)
+    {
+        free = total = -1;
+        var probe = path;
+        try { while (!string.IsNullOrEmpty(probe) && !Directory.Exists(probe)) probe = Path.GetDirectoryName(probe) ?? ""; }
+        catch { return false; }
+        if (string.IsNullOrEmpty(probe)) return false;
+        if (!GetDiskFreeSpaceEx(probe, out var f, out var t, out _)) return false;
+        free = (long)f; total = (long)t; return true;
+    }
+
+    public static long HeadroomFor(long need, int pct) => Math.Max(1L << 30, need / 100 * pct);
+}
