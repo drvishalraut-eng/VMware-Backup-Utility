@@ -100,7 +100,50 @@ public class Vmrun
         var all = new List<string>();
         var shared = TryShared("listRegisteredVM"); if (shared != null) all.AddRange(shared);
         try { all.AddRange(LocalInventory()); } catch (Exception ex) { _log.Log("could not read Workstation inventory: " + ex.Message); }
+        try
+        {
+            var h = HostdInventory(_s.Datastores);
+            var fresh = h.Where(x => !all.Contains(x, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (fresh.Count > 0) _log.Log($"{fresh.Count} shared VM(s) read from the sharing service files (hostd\\vmInventory.xml)" + (_sharedNote != null ? ", but the sharing service itself did not answer, so they cannot be stopped or started until the connection works" : ""));
+            all.AddRange(h);
+        }
+        catch (Exception ex) { _log.Log("could not read hostd inventory: " + ex.Message); }
         return all.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    static string HostdDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "VMware", "hostd");
+
+    /// <summary>Datastore name to folder, as the sharing service itself keeps it (hostd\datastores.xml).</summary>
+    public static Dictionary<string, string> HostdDatastores()
+    {
+        var res = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var f = Path.Combine(HostdDir, "datastores.xml");
+        if (!File.Exists(f)) return res;
+        var doc = System.Xml.Linq.XDocument.Load(f);
+        foreach (var e in doc.Descendants("LocalDatastores").SelectMany(x => x.Elements()).Where(x => x.Name.LocalName == "e"))
+        {
+            var n = e.Element("name")?.Value; var p = e.Element("path")?.Value;
+            if (!string.IsNullOrWhiteSpace(n) && !string.IsNullOrWhiteSpace(p)) res[n.Trim()] = p.Trim();
+        }
+        return res;
+    }
+
+    /// <summary>Shared VMs from hostd\vmInventory.xml, written as "[datastore] folder/name.vmx" (the form vmrun wants for shared VMs).</summary>
+    public static List<string> HostdInventory(Dictionary<string, string> datastores)
+    {
+        var res = new List<string>();
+        var f = Path.Combine(HostdDir, "vmInventory.xml");
+        if (!File.Exists(f)) return res;
+        var ds = HostdDatastores();
+        foreach (var kv in datastores) ds.TryAdd(kv.Key, kv.Value);
+        foreach (var x in System.Xml.Linq.XDocument.Load(f).Descendants("vmxCfgPath"))
+        {
+            var p = x.Value.Trim(); if (p.Length == 0) continue;
+            var hit = ds.OrderByDescending(k => k.Value.Length).FirstOrDefault(k => p.StartsWith(k.Value.TrimEnd(Path.DirectorySeparatorChar) + @"\", StringComparison.OrdinalIgnoreCase));
+            if (hit.Key != null) res.Add($"[{hit.Key}] " + p.Substring(hit.Value.TrimEnd(Path.DirectorySeparatorChar).Length + 1).Replace(@"\", "/"));
+            else if (!p.StartsWith("[")) res.Add(p);
+        }
+        return res;
     }
 
     /// <summary>VMs listed in %APPDATA%\VMware\inventory.vmls of every profile (My Computer library).</summary>
@@ -184,6 +227,9 @@ public class Vmrun
         catch { return false; }
     }
 }
+
+
+
 
 
 

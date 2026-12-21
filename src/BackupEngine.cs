@@ -93,11 +93,13 @@ public class BackupEngine
 
     // ---------------- discovery & whitelist ----------------
 
+    Dictionary<string, string>? _hostdDs;
     public string ResolvePath(string id)
     {
+        if (_hostdDs == null) { try { _hostdDs = Vmrun.HostdDatastores(); } catch { _hostdDs = new Dictionary<string, string>(); } }
         var m = Regex.Match(id, @"^\[(?<ds>[^\]]+)\]\s*(?<rel>.+)$");
         if (!m.Success) return id;
-        return _s.Datastores.TryGetValue(m.Groups["ds"].Value, out var root)
+        return (_hostdDs.TryGetValue(m.Groups["ds"].Value, out var root) || _s.Datastores.TryGetValue(m.Groups["ds"].Value, out root))
             ? Path.Combine(root, m.Groups["rel"].Value.Replace('/', '\\'))
             : id;
     }
@@ -561,6 +563,9 @@ public class BackupEngine
 
     public static long HeadroomFor(long need, int pct) => Math.Max(1L << 30, need / 100 * pct);
 }
+
+
+
 
 
 
