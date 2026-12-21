@@ -51,6 +51,16 @@ public class ScheduleSettings
     public DateTime? LastRun { get; set; }           // last scheduled/watcher run that actually processed a VM
 }
 
+/// <summary>The last destination disk check, kept so the wizard does not repeat the slow test and the tray can redo it weekly.</summary>
+public class DiskCheckInfo
+{
+    public string Dest { get; set; } = "";
+    public DateTime When { get; set; }
+    public string Level { get; set; } = "Good";
+    public string Summary { get; set; } = "";
+    public List<string> Details { get; set; } = new();
+}
+
 /// <summary>Tray, start-with-Windows and notification preferences.</summary>
 public class TraySettings
 {
@@ -90,6 +100,8 @@ public class AppSettings
     public EmailSettings Email { get; set; } = new();
     public ScheduleSettings Schedule { get; set; } = new();
     public TraySettings Tray { get; set; } = new();
+    public DiskCheckInfo? DiskCheck { get; set; }
+    public int DiskCheckDays { get; set; } = 7;      // the disk check is repeated automatically this often (tray) and reused until then (wizard)
     public bool UseSharedHost { get; set; } = true;   // also ask the Workstation Server (shared VMs); if it does not answer, only local library VMs are used
 
     static AppSettings? _shared;
@@ -149,5 +161,7 @@ public static class Secret
         catch { return ""; }
     }
 }
+
+
 
 

@@ -103,3 +103,7 @@ Open **Background...** (advanced view) or **Tray, start with Windows, watcher, n
 ## If the VM list is empty: Log dump
 
 Click **Log dump** (wizard page 1, advanced bottom bar, or the tray menu). It creates `WCF-log-dump-<time>.zip` next to the exe with recent logs, the raw answers of several vmrun list commands, VMware services and ports, the datastore folders, your settings (passwords removed) and system info. Send that one file. It only runs list commands; nothing is started or stopped.
+
+## Disk check: weekly, not every time
+
+The destination disk check (drive health plus a short speed test) is stored. The wizard shows the stored result straight away instead of re-running it; **Check again** forces it. While the tray is running it repeats the check every 7 days (inside the allowed window if one is set) and notifies you of caution/problem results. It also runs on its own when a backup fails, and from the tray menu (**Check backup disk now**). A failed run or an empty VM list also saves a log dump automatically and points you to the zip.

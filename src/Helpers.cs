@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.Json;
 
 namespace WhiteCoatFoundry.VmBackup;
@@ -44,6 +44,42 @@ public static class SpaceCheck
 }
 
 public record HealthResult(Role Level, string Summary, List<string> Details);
+
+public static class DiskCheckCache
+{
+    static bool Same(string a, string b) => string.Equals(a.Trim().TrimEnd('\\'), b.Trim().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The stored check for this destination, if it is younger than DiskCheckDays.</summary>
+    public static bool TryFresh(AppSettings s, string dest, out HealthResult result, out DateTime when)
+    {
+        result = null!; when = default;
+        var c = s.DiskCheck;
+        if (c == null || !Same(c.Dest, dest) || (DateTime.Now - c.When).TotalDays >= Math.Max(1, s.DiskCheckDays)) return false;
+        result = new HealthResult(Enum.TryParse<Role>(c.Level, out var l) ? l : Role.Good, c.Summary, c.Details); when = c.When;
+        return true;
+    }
+
+    public static bool Due(AppSettings s) =>
+        !string.IsNullOrWhiteSpace(s.Destination) && !TryFresh(s, s.Destination, out _, out _);
+
+    /// <summary>Runs the slow check and remembers the answer (not when the destination could not be reached at all).</summary>
+    public static HealthResult RunAndStore(AppSettings s, string dest)
+    {
+        var r = DiskHealth.Check(dest);
+        if (!r.Summary.StartsWith("Destination not reachable"))
+        {
+            s.DiskCheck = new DiskCheckInfo { Dest = dest.Trim(), When = DateTime.Now, Level = r.Level.ToString(), Summary = r.Summary, Details = r.Details };
+            try { s.Save(); } catch { }
+        }
+        return r;
+    }
+
+    public static string Ago(DateTime when)
+    {
+        var d = DateTime.Now - when;
+        return d.TotalMinutes < 2 ? "just now" : d.TotalHours < 1 ? $"{(int)d.TotalMinutes} min ago" : d.TotalDays < 1 ? $"{(int)d.TotalHours} h ago" : $"{(int)d.TotalDays} day(s) ago";
+    }
+}
 
 /// <summary>Small, read-mostly health check of the backup destination: SMART-style data from Windows plus a write/read test.</summary>
 public static class DiskHealth
@@ -170,3 +206,4 @@ public static class DiskScan
         return found;
     }
 }
+

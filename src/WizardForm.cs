@@ -103,7 +103,7 @@ public class WizardForm : Form
         for (int k = 0; k < _pages.Length; k++) _pages[k].Visible = k == _cur;
         _steps.Current = _cur; _err.Text = "";
         _back.Visible = _cur > 0; _next.Visible = _cur < _pages.Length - 1;
-        if (_cur == 1) { DebounceSpace(); if (_dest.Text.Trim().Length > 0 && _healthFor != _dest.Text.Trim()) _ = RunHealth(); }
+        if (_cur == 1) { DebounceSpace(); if (_dest.Text.Trim().Length > 0 && _healthFor != _dest.Text.Trim()) UseCachedOrRun(); }
         if (_cur == 4) BuildReview();
     }
 
@@ -118,7 +118,6 @@ public class WizardForm : Form
         {
             if (_dest.Text.Trim().Length == 0) { Fail("Choose where the backups should go."); return; }
             if (_spaceBlocked) { Fail("That destination is inside a VM folder. Choose another location."); return; }
-            if (_healthFor != _dest.Text.Trim() || _health == null) await RunHealth();
             if (_health?.Level == Role.Bad && !_override.Checked) { _override.Visible = true; Fail("The disk check found a serious problem. Pick another disk, or tick the box to continue anyway."); return; }
         }
         Go(_cur + 1);
@@ -260,7 +259,7 @@ public class WizardForm : Form
         var s = Sub("Pick a drive or folder that is NOT the one the VMs live on. Each VM gets its own folder, with one dated sub-folder per backup."); t.Controls.Add(s); t.SetColumnSpan(s, 2);
         _dest.Dock = DockStyle.Fill; _dest.Margin = new Padding(0, 0, 8, 4); t.Controls.Add(_dest);
         var browse = new FlatButton("Browse...") { Margin = new Padding(0, 0, 0, 4) };
-        browse.Click += (_, _) => { using var d = new FolderBrowserDialog { SelectedPath = _dest.Text }; if (d.ShowDialog() == DialogResult.OK) { _dest.Text = d.SelectedPath; _ = RunHealth(); } };
+        browse.Click += (_, _) => { using var d = new FolderBrowserDialog { SelectedPath = _dest.Text }; if (d.ShowDialog() == DialogResult.OK) { _dest.Text = d.SelectedPath; UseCachedOrRun(); } };
         t.Controls.Add(browse);
         _space.MaximumSize = new Size(820, 0); _space.Margin = new Padding(2, 4, 0, 14); t.Controls.Add(_space); t.SetColumnSpan(_space, 2);
         var kr = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 14) };
@@ -295,6 +294,23 @@ public class WizardForm : Form
         _space.Text = r.Text; _space.Role = r.Level; _spaceBlocked = r.Blocked;
     }
 
+    /// <summary>Shows this week's stored check at once; only runs the slow test (in the background, never blocking Next) when there is none.</summary>
+    void UseCachedOrRun()
+    {
+        var dest = _dest.Text.Trim();
+        if (dest.Length > 0 && DiskCheckCache.TryFresh(_s, dest, out var r, out var when)) ShowHealth(r, dest, when);
+        else _ = RunHealth();
+    }
+
+    void ShowHealth(HealthResult r, string dest, DateTime when)
+    {
+        _health = r; _healthFor = dest;
+        _hTitle.Role = r.Level; _hTitle.Text = (r.Level == Role.Warn ? "Caution - " : r.Level == Role.Bad ? "Problem - " : "") + r.Summary;
+        _hDetail.Text = string.Join("   |   ", r.Details) + $"   |   checked {DiskCheckCache.Ago(when)}, repeated automatically every {Math.Max(1, _s.DiskCheckDays)} days";
+        _override.Visible = r.Level == Role.Bad;
+        _runHealth.Text = "Check again";
+    }
+
     async Task RunHealth()
     {
         var dest = _dest.Text.Trim();
@@ -302,13 +318,9 @@ public class WizardForm : Form
         _runHealth.Enabled = false; _hTitle.Role = Role.Muted; _hTitle.Text = "Checking the disk..."; _hDetail.Text = "Reading drive health and writing a small temporary test file (deleted afterwards).";
         try
         {
-            var r = await Task.Run(() => DiskHealth.Check(dest));
+            var r = await Task.Run(() => DiskCheckCache.RunAndStore(_s, dest));
             if (IsDisposed || dest != _dest.Text.Trim()) return;
-            _health = r; _healthFor = dest;
-            _hTitle.Role = r.Level; _hTitle.Text = (r.Level == Role.Warn ? "Caution - " : r.Level == Role.Bad ? "Problem - " : "") + r.Summary;
-            _hDetail.Text = string.Join("   |   ", r.Details);
-            _override.Visible = r.Level == Role.Bad;
-            _runHealth.Text = "Check again";
+            ShowHealth(r, dest, DateTime.Now);
         }
         catch (Exception ex) { _hTitle.Role = Role.Warn; _hTitle.Text = "The disk check could not run"; _hDetail.Text = ex.Message; }
         finally { if (!IsDisposed) _runHealth.Enabled = true; }
@@ -596,6 +608,11 @@ public class ScanDialog : Form
         _s.Save(); DialogResult = DialogResult.OK; Close();
     }
 }
+
+
+
+
+
 
 
 
