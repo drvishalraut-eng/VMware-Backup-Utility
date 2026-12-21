@@ -42,6 +42,21 @@ static class Program
             using var bmp = new Bitmap(f.ClientSize.Width, f.ClientSize.Height);
             f.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size)); bmp.Save(args[xi + 1]); return 0;
         }
+        var ic = Array.IndexOf(args, "--make-ico");   // build helper: write the app icon (PNG-compressed .ico, 16-256 px)
+        if (ic >= 0 && ic + 1 < args.Length)
+        {
+            var sizes = new[] { 16, 20, 24, 32, 40, 48, 64, 96, 128, 256 };
+            var pngs = sizes.Select(s => { using var b = Brand.Logo(s); using var ms = new MemoryStream(); b.Save(ms, System.Drawing.Imaging.ImageFormat.Png); return ms.ToArray(); }).ToList();
+            using var fs = File.Create(args[ic + 1]); using var w = new BinaryWriter(fs);
+            w.Write((short)0); w.Write((short)1); w.Write((short)sizes.Length);
+            int off = 6 + 16 * sizes.Length;
+            for (int i = 0; i < sizes.Length; i++)
+            { w.Write((byte)(sizes[i] >= 256 ? 0 : sizes[i])); w.Write((byte)(sizes[i] >= 256 ? 0 : sizes[i])); w.Write((byte)0); w.Write((byte)0); w.Write((short)1); w.Write((short)32); w.Write(pngs[i].Length); w.Write(off); off += pngs[i].Length; }
+            foreach (var p in pngs) w.Write(p);
+            return 0;
+        }
+        var lp = Array.IndexOf(args, "--logo-png");
+        if (lp >= 0 && lp + 1 < args.Length) { using var b = Brand.Logo(256); b.Save(args[lp + 1]); using var s = Brand.Logo(32); s.Save(args[lp + 1] + ".32.png"); return 0; }
         var dc = Array.IndexOf(args, "--disk-check");   // test helper: print the destination health check to a text file
         if (dc >= 0 && dc + 2 < args.Length)
         {

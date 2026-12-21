@@ -31,6 +31,8 @@ public class AboutForm : Form
         P("It never deletes your source files.\nIt refuses a VM that will not shut down cleanly.\nIt always tries to start VMs again, even after an error.\nOld backups go only after a new one verifies.");
         H("Where things live");
         P($"Settings: {AppSettings.FilePath}\nLogs: {AppSettings.LogDir}");
+        H("Credits");
+        P("App icon built from the server glyph of Tabler Icons (MIT licence, github.com/tabler/tabler-icons).");
         card.Controls.Add(body);
 
         var copy = new FlatButton("Copy details") { Location = new Point(24, 616) };

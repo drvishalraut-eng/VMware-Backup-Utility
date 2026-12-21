@@ -13,6 +13,7 @@
     <Product>VM Backup Utility</Product>
     <Copyright>(c) White Coat Foundry</Copyright>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\assets\app-icon.ico</ApplicationIcon>
     <!-- portable single exe -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -22,6 +23,10 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <DebugType>none</DebugType>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\assets\app-icon-512.png" LogicalName="app-icon.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />

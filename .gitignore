@@ -19,3 +19,6 @@ tests/loose/
 tests/running.txt
 tests/state.txt
 *.png
+
+# keep the app icon sources
+!assets/*.png
