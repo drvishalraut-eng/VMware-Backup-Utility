@@ -136,7 +136,14 @@ public class Vmrun
     {
         var (c, o) = Exec(new[] { "checkToolsState", id }, 20, quiet: true);
         if (c == -2) return true;              // no answer in time: assume it is running (never copy a possibly running VM)
-        return c == 0 && !o.Contains("not powered on", StringComparison.OrdinalIgnoreCase) && !o.Contains("Error", StringComparison.OrdinalIgnoreCase);
+        if (c != 0 || o.Contains("not powered on", StringComparison.OrdinalIgnoreCase) || o.Contains("Error", StringComparison.OrdinalIgnoreCase)) return false;
+        if (o.Trim().Equals("unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            // "unknown" is what a VM that is off can answer too: a running VM keeps .lck folders in its directory
+            try { var dir = Path.GetDirectoryName(ToFsPath(id)); return dir != null && Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir, "*.lck", SearchOption.AllDirectories).Any(); }
+            catch { return true; }
+        }
+        return true;
     }
 
     static string HostdDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "VMware", "hostd");
@@ -258,6 +265,7 @@ public class Vmrun
         catch { return false; }
     }
 }
+
 
 
 
