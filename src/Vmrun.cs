@@ -139,7 +139,9 @@ public class Vmrun
         if (c != 0 || o.Contains("not powered on", StringComparison.OrdinalIgnoreCase) || o.Contains("Error", StringComparison.OrdinalIgnoreCase)) return false;
         if (o.Trim().Equals("unknown", StringComparison.OrdinalIgnoreCase))
         {
-            // "unknown" is what a VM that is off can answer too: a running VM keeps .lck folders in its directory
+            // "unknown" is what a VM that is off can answer too: ask Windows whether a VM process holds the file, and only if that fails look at .lck folders
+            var pid = VmDiag.ProcessFor(VmDiag.VmxProcesses(), ToFsPath(id));
+            if (pid != null) return pid.Length > 0;
             try { var dir = Path.GetDirectoryName(ToFsPath(id)); return dir != null && Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir, "*.lck", SearchOption.AllDirectories).Any(); }
             catch { return true; }
         }
@@ -265,6 +267,7 @@ public class Vmrun
         catch { return false; }
     }
 }
+
 
 
 

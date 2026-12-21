@@ -141,6 +141,7 @@ public class MainForm : Form
         bl.Controls.Add(Btn("Save settings", (_, _) => { Collect(); Log("Settings saved to " + AppSettings.FilePath); }));
         bl.Controls.Add(Btn("Background...", (_, _) => { using var d = new BackgroundDialog(); d.ShowDialog(this); }, FlatButton.Kind.Secondary, false));
         FlatButton? ld = null; ld = Btn("Log dump", async (_, _) => await LogDump.RunUi(this, _s, ld), FlatButton.Kind.Ghost, false); bl.Controls.Add(ld);
+        var vd = Btn("VM status", (_, _) => { _s.Save(); VmDiagForm.ShowSingle(this); }, FlatButton.Kind.Ghost, false); bl.Controls.Add(vd);
         bl.Controls.Add(Btn("Open logs", (_, _) => { Directory.CreateDirectory(AppSettings.LogDir); System.Diagnostics.Process.Start("explorer.exe", AppSettings.LogDir); }, FlatButton.Kind.Ghost, false));
         var br = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false };
         var dry = Btn("Dry run", async (_, _) => await RunBackup(true));
@@ -385,6 +386,7 @@ public class MainForm : Form
         StartPosition = FormStartPosition.CenterParent, Font = new Font("Segoe UI", 9.5f), Icon = Brand.AppIcon(), BackColor = Theme.Bg, ShowInTaskbar = false
     };
 }
+
 
 
 

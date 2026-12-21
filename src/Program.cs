@@ -110,6 +110,13 @@ static class Program
             using var bmp = new Bitmap(f.Width, f.Height);
             f.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size)); bmp.Save(args[ui + 1]); return 0;
         }
+        var vdp = Array.IndexOf(args, "--diag-png");
+        if (vdp >= 0 && vdp + 1 < args.Length)
+        {
+            using var f = new VmDiagForm(); f.Show();
+            var end = DateTime.Now.AddSeconds(40); while (DateTime.Now < end) { Application.DoEvents(); Thread.Sleep(50); }
+            using var bmp = new Bitmap(f.Width, f.Height); f.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size)); bmp.Save(args[vdp + 1]); return 0;
+        }
         var dvp = Array.IndexOf(args, "--drives-png");
         if (dvp >= 0 && dvp + 1 < args.Length)
         {
@@ -142,6 +149,7 @@ static class Program
         return 0;
     }
 }
+
 
 
 

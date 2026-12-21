@@ -182,11 +182,12 @@ public static class LogDump
         using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
         {
             void Add(string entry, string text) { var e = zip.CreateEntry(entry, CompressionLevel.Optimal); using var w = new StreamWriter(e.Open(), new UTF8Encoding(false)); w.Write(text); }
-            Add("00-README.txt", "White Coat Foundry VM Backup - log dump\r\n\r\nWhat is inside:\r\n  system.txt            the PC, Windows, .NET and who ran the app\r\n  settings.json         your settings. Passwords are removed.\r\n  vmrun-tests.txt       the raw answers of vmrun to the list commands (nothing is started or stopped)\r\n  vmware.txt            VMware services, ports, datastore folders and VMware's own inventory files\r\n  logs\\                 the most recent run logs\r\n\r\nThe dump contains VM names, folder paths and the user name of the PC. It contains no passwords.\r\n");
+            Add("00-README.txt", "White Coat Foundry VM Backup - log dump\r\n\r\nWhat is inside:\r\n  system.txt            the PC, Windows, .NET and who ran the app\r\n  settings.json         your settings. Passwords are removed.\r\n  vmrun-tests.txt       the raw answers of vmrun to the list commands (nothing is started or stopped)\r\n  vm-status.txt         for each VM: what vmrun, the lock files, the VM process and a ping say, and what the app decided\r\n  vmware.txt            VMware services, ports, datastore folders and VMware's own inventory files\r\n  logs\\                 the most recent run logs\r\n\r\nThe dump contains VM names, folder paths and the user name of the PC. It contains no passwords.\r\n");
             Add("system.txt", Safe(SystemInfo));
             Add("settings.json", Safe(() => RedactedSettings(s)));
             Add("vmrun-tests.txt", Safe(() => VmrunTests(s)));
             Add("vmware.txt", Safe(() => VmwareEnvironment(s)));
+            Add("vm-status.txt", Safe(() => VmDiag.Report(VmDiag.Collect(s, s.Vms.Where(v => !v.Missing).ToList()))));
             try
             {
                 if (Directory.Exists(AppSettings.LogDir))
@@ -214,5 +215,7 @@ public static class LogDump
         finally { if (button != null && !button.IsDisposed) { button.Enabled = true; button.Text = old ?? button.Text; } }
     }
 }
+
+
 
 

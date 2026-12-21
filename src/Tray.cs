@@ -77,7 +77,8 @@ public class TrayService : IDisposable
         var exit = new ToolStripMenuItem("Exit", null, (_, _) => Shell.ExitApp());
         var disk = new ToolStripMenuItem("Drive health...", null, (_, _) => _ui.Post(_ => DriveHealthForm.ShowSingle(null), null));
         var dump = new ToolStripMenuItem("Create log dump...", null, async (_, _) => await LogDump.RunUi(null, S));
-        _menu.Items.AddRange(new ToolStripItem[] { open, new ToolStripSeparator(), _miNow, _miShow, new ToolStripSeparator(), _miWatcher, _miStart, lv, disk, dump, new ToolStripSeparator(), exit });
+        var vstat = new ToolStripMenuItem("VM status (which VMs are running)...", null, (_, _) => _ui.Post(_ => VmDiagForm.ShowSingle(null), null));
+        _menu.Items.AddRange(new ToolStripItem[] { open, new ToolStripSeparator(), _miNow, _miShow, new ToolStripSeparator(), _miWatcher, _miStart, lv, disk, vstat, dump, new ToolStripSeparator(), exit });
         _menu.Opening += (_, _) =>
         {
             _miWatcher.Checked = S.Schedule.UseWatcher; _miStart.Checked = Autostart.IsOn();
@@ -458,6 +459,7 @@ public class BackgroundDialog : Form
         Theme.Apply(this); Shown += (_, _) => Theme.TitleBar(this);
     }
 }
+
 
 
 

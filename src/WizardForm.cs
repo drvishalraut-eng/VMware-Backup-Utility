@@ -138,7 +138,8 @@ public class WizardForm : Form
         var conn = new FlatButton("Connection...", FlatButton.Kind.Ghost); conn.Click += (_, _) => ConnectionDialog();
         _p1Status.Margin = new Padding(8, 10, 0, 0);
         FlatButton? dump = null; dump = new FlatButton("Log dump", FlatButton.Kind.Ghost); dump.Click += async (_, _) => await LogDump.RunUi(this, _s, dump);
-        row.Controls.AddRange(new Control[] { refresh, scan, conn, dump, _p1Status });
+        var diag = new FlatButton("VM status", FlatButton.Kind.Ghost); diag.Click += (_, _) => { _s.Save(); VmDiagForm.ShowSingle(this); };
+        row.Controls.AddRange(new Control[] { refresh, scan, conn, diag, dump, _p1Status });
         t.Controls.Add(row);
         _grid.Dock = DockStyle.Fill;
         _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "run", HeaderText = "BACK UP", Width = 78 });
@@ -566,6 +567,7 @@ public class ScanDialog : Form
         _s.Save(); DialogResult = DialogResult.OK; Close();
     }
 }
+
 
 
 
