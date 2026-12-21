@@ -219,6 +219,7 @@ public class BackupEngine
                 }
 
             int n = 0;
+            if (_s.ShutdownAllFirst && targets.Count > 1) { RunBatch(targets, dry, sum); targets = new List<VmEntry>(); }
             foreach (var t in targets)
             {
                 _idx = ++n; _curVm = t.Name; _need = 0;
@@ -269,59 +270,101 @@ public class BackupEngine
 
     // ---------------- one VM ----------------
 
-    VmResult BackupOne(VmEntry e, bool dry)
+    sealed class Job
     {
+        public VmEntry E = null!;
+        public string Src = "", VmDest = "", Dst = "", RcLog = "";
+        public long Need;
+        public bool WasRunning, Verified;
+        public string? Error, RestartError, GuestHost;
+        public VmResult? Result;           // set when this VM failed or was skipped before the end
+        public Dictionary<string, string>? SrcHashes;
+    }
+
+    /// <summary>Checks one VM and returns its job, or null with the reason in <paramref name="early"/>. <paramref name="accum"/> is what earlier VMs of this run already need.</summary>
+    Job? Prepare(VmEntry e, bool dry, long accum, out VmResult? early)
+    {
+        early = null;
         _log.Log($"--- {e.Name} ---");
-        if (!File.Exists(e.FsVmx)) return new(e.Name, "FAILED", "vmx file not found: " + e.FsVmx);
+        if (!File.Exists(e.FsVmx)) { early = new(e.Name, "FAILED", "vmx file not found: " + e.FsVmx); return null; }
         var src = Path.GetDirectoryName(e.FsVmx)!;
         var vmDest = Path.Combine(_s.Destination, Sanitize(Path.GetFileName(src)));
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
         var dst = Path.Combine(vmDest, stamp);
 
         // Safety: destination must never overlap the source
-        if (Overlaps(src, _s.Destination)) return new(e.Name, "FAILED", "destination overlaps the VM folder - refused");
-        if (Directory.Exists(dst)) return new(e.Name, "SKIPPED", "backup folder for this minute already exists: " + dst);
+        if (Overlaps(src, _s.Destination)) { early = new(e.Name, "FAILED", "destination overlaps the VM folder - refused"); return null; }
+        if (Directory.Exists(dst)) { early = new(e.Name, "SKIPPED", "backup folder for this minute already exists: " + dst); return null; }
 
         // Free-space check
         long need = DirSize(src);
         _need = need;
         long headroom = Math.Max(1L << 30, need / 100 * _s.FreeSpaceHeadroomPct);
         long free = FreeBytes(_s.Destination);
-        _log.Log($"  size {Gb(need)} GB, free on destination {(free < 0 ? "unknown" : Gb(free) + " GB")}, headroom {Gb(headroom)} GB");
-        if (free >= 0 && free < need + headroom) return new(e.Name, "SKIPPED", $"not enough free space (need {Gb(need + headroom)} GB, have {Gb(free)} GB)");
+        _log.Log($"  size {Gb(need)} GB, free on destination {(free < 0 ? "unknown" : Gb(free) + " GB")}, headroom {Gb(headroom)} GB" + (accum > 0 ? $", already planned in this run {Gb(accum)} GB" : ""));
+        if (free >= 0 && free < accum + need + headroom) { early = new(e.Name, "SKIPPED", $"not enough free space (need {Gb(accum + need + headroom)} GB, have {Gb(free)} GB)"); return null; }
 
-        // Allowed window: do not start a VM that cannot be back up before the window closes (the VM would stay off).
+        // Allowed window: do not start a VM that cannot be backed up before the window closes (the VM would stay off).
         if (_honorWindow)
         {
-            var why = WindowProblem(need);
-            if (why != null) return new(e.Name, "SKIPPED", why);
+            var why = WindowProblem(accum + need);
+            if (why != null) { early = new(e.Name, "SKIPPED", why); return null; }
         }
 
         bool wasRunning = !e.Unregistered && _vm.IsRunning(e.Id);
         _log.Log($"  VM is {(wasRunning ? "running" : e.Unregistered ? "not registered with VMware (assumed off; refused if .lck files exist)" : "already powered off")}");
+        return new Job { E = e, Src = src, VmDest = vmDest, Dst = dst, Need = need, WasRunning = wasRunning, RcLog = Path.Combine(AppSettings.LogDir, $"robocopy-{Sanitize(e.Name)}-{stamp}.log") };
+    }
 
-        if (dry)
+    void LogDryStop(Job j)
+    {
+        if (j.WasRunning) _log.Log($"  [DRY-RUN] would: vmrun stop \"{j.E.Id}\" soft (timeout {_s.ShutdownTimeoutSec}s{(_s.AllowHardStop ? ", then hard" : ", no hard stop")}), then ping its address until it stops answering");
+        _log.Log("  [DRY-RUN] would: confirm off and .lck cleared");
+    }
+
+    void LogDryRest(Job j)
+    {
+        var e = j.E;
+        _log.Log(_s.CopyEngine.Equals("robocopy", StringComparison.OrdinalIgnoreCase) ? $"  [DRY-RUN] would: robocopy \"{j.Src}\" \"{j.Dst}\" /MIR /R:2 /W:5" : $"  [DRY-RUN] would: copy \"{j.Src}\" to \"{j.Dst}\" with the built-in engine (one read pass{(HashOn(e) ? ", checksum while copying" : "")})");
+        _log.Log($"  [DRY-RUN] would: verify file count + size{(HashOn(e) ? " + " + KindName + " of .vmdk" : "")}");
+        if (j.WasRunning) _log.Log(_s.RestartAfter ? $"  [DRY-RUN] would: vmrun start \"{e.Id}\" nogui, then wait for guest to answer" : "  [DRY-RUN] would leave the VM powered OFF afterwards (restart option is disabled)");
+        _log.Log($"  [DRY-RUN] would: keep last {e.Retention ?? _s.RetentionCount} verified backups, delete older after success");
+    }
+
+    /// <summary>Soft stop, then wait until vmrun says it is off, its address stops answering ping, and its lock folders are gone.</summary>
+    bool StopPhase(Job j)
+    {
+        var e = j.E;
+        if (j.WasRunning)
         {
-            if (wasRunning) _log.Log($"  [DRY-RUN] would: vmrun stop \"{e.Id}\" soft (timeout {_s.ShutdownTimeoutSec}s{(_s.AllowHardStop ? ", then hard" : ", no hard stop")})");
-            _log.Log("  [DRY-RUN] would: confirm off and .lck cleared");
-            _log.Log(_s.CopyEngine.Equals("robocopy", StringComparison.OrdinalIgnoreCase) ? $"  [DRY-RUN] would: robocopy \"{src}\" \"{dst}\" /MIR /R:2 /W:5" : $"  [DRY-RUN] would: copy \"{src}\" to \"{dst}\" with the built-in engine (one read pass{(HashOn(e) ? ", checksum while copying" : "")})");
-            _log.Log($"  [DRY-RUN] would: verify file count + size{(HashOn(e) ? " + " + KindName + " of .vmdk" : "")}");
-            if (wasRunning) _log.Log(_s.RestartAfter ? $"  [DRY-RUN] would: vmrun start \"{e.Id}\" nogui, then wait for guest to answer" : "  [DRY-RUN] would leave the VM powered OFF afterwards (restart option is disabled)");
-            _log.Log($"  [DRY-RUN] would: keep last {e.Retention ?? _s.RetentionCount} verified backups, delete older after success");
-            return new(e.Name, "OK", "dry-run only, nothing changed");
+            j.GuestHost = !string.IsNullOrWhiteSpace(e.ProbeHost) ? e.ProbeHost : _vm.GuestIp(e.Id);
+            if (!GracefulStop(e)) { j.Error = "VM did not shut down cleanly - refused to copy"; return false; }
+            WaitGuestDown(j);
         }
+        if (!WaitLocksClear(j.Src, e)) { j.Error = "VM is off but .lck folders did not clear - refused to copy"; return false; }
+        return true;
+    }
 
-        string? error = null;
-        bool verified = false;
+    void WaitGuestDown(Job j)
+    {
+        if (string.IsNullOrWhiteSpace(j.GuestHost)) { _log.Log("  no guest address known, relying on vmrun and the lock files to confirm it is down"); return; }
+        var end = DateTime.Now.AddSeconds(90);
+        while (DateTime.Now < end)
+        {
+            if (!_vm.PingAnswers(j.GuestHost)) { _log.Log($"  ping {j.GuestHost}: no answer, the VM is down"); return; }
+            Thread.Sleep(3000);
+        }
+        _log.Log($"  ping {j.GuestHost} still answers 90 s after vmrun reported the VM off (another machine may use that address); vmrun and the lock files decide");
+    }
+
+    /// <summary>Copy and verify one VM that is off. Sets j.Result on failure.</summary>
+    void CopyPhase(Job j)
+    {
+        var e = j.E; var src = j.Src; var dst = j.Dst; var need = j.Need; var rcLog = j.RcLog;
+        _need = need;
         try
         {
-            Emit("Shutdown");
-            if (wasRunning && !GracefulStop(e)) { error = "VM did not shut down cleanly - refused to copy"; return new(e.Name, "FAILED", error); }
-            if (!WaitLocksClear(src, e)) { error = "VM is off but .lck folders did not clear - refused to copy"; return new(e.Name, "FAILED", error); }
-
-            Directory.CreateDirectory(vmDest);
-            var rcLog = Path.Combine(AppSettings.LogDir, $"robocopy-{Sanitize(e.Name)}-{stamp}.log");
-            Dictionary<string, string>? srcHashes = null;
+            Directory.CreateDirectory(j.VmDest);
             bool useRobo = _s.CopyEngine.Equals("robocopy", StringComparison.OrdinalIgnoreCase);
             _log.Log($"  copying to {dst}  ({(useRobo ? "robocopy log" : "copy log")}: {rcLog})");
             Emit("Copy");
@@ -334,11 +377,11 @@ public class BackupEngine
                 using (new System.Threading.Timer(_ => { try { Emit("Copy", Math.Min(fc.Copied, Math.Max(_need, 1))); } catch { } }, null, 0, 1000))
                 {
                     var res = fc.Run(src, dst, rel => hashOn && rel.EndsWith(".vmdk", StringComparison.OrdinalIgnoreCase), Crc, _log.Log, rcLog);
-                    rc = res.Ok ? 0 : 8; srcHashes = hashOn ? res.Hashes : null;
+                    rc = res.Ok ? 0 : 8; j.SrcHashes = hashOn ? res.Hashes : null;
                     foreach (var er in res.Errors.Take(5)) _log.Log("  copy error: " + er);
                 }
                 _fc = null;
-                if (rc == 0) _log.Log($"  copy engine finished: all files copied");
+                if (rc == 0) _log.Log("  copy engine finished: all files copied");
             }
             sw.Stop();
             if (rc < 8 && need > (256L << 20) && sw.Elapsed.TotalSeconds > 3)
@@ -347,29 +390,123 @@ public class BackupEngine
                 _s.LastMBps = _s.LastMBps <= 0 ? mbps : _s.LastMBps * .5 + mbps * .5;
                 _log.Log($"  copy speed {mbps:0} MB/s (planning estimate now {_s.LastMBps:0} MB/s)");
             }
-            if (rc >= 8) { error = $"{(useRobo ? "robocopy" : "copy")} failed (exit {rc}); partial copy left at {dst}"; return new(e.Name, "FAILED", error); }
+            if (rc >= 8) { j.Error = $"{(useRobo ? "robocopy" : "copy")} failed (exit {rc}); partial copy left at {dst}"; j.Result = new(e.Name, "FAILED", j.Error); return; }
 
             Emit("Verify", need);
-            var vr = Verify(src, dst, HashOn(e), srcHashes);
-            if (vr != null) { error = "verification failed: " + vr + $" (partial copy left at {dst})"; return new(e.Name, "FAILED", error); }
-            verified = true;
+            var vr = Verify(src, dst, HashOn(e), j.SrcHashes);
+            if (vr != null) { j.Error = "verification failed: " + vr + $" (partial copy left at {dst})"; j.Result = new(e.Name, "FAILED", j.Error); return; }
+            j.Verified = true;
             File.WriteAllText(Path.Combine(dst, Marker), JsonSerializer.Serialize(new { vm = e.Name, source = src, finished = DateTime.Now, bytes = need }));
             _log.Log("  verified OK");
         }
-        catch (Exception ex) { error = ex.Message; return new(e.Name, "FAILED", ex.Message); }
-        finally
-        {
-            // Always try to bring the VM back, even after an error.
-            if (wasRunning && _s.RestartAfter) { Emit("Restart", _need); RestartVm(e, ref error, verified); }
-            else if (wasRunning) _log.Log("  VM left powered OFF: 'turn VMs back on after backup' is disabled");
-        }
-
-        e.LastBackup = DateTime.Now;
-        if (e.State == VmState.New) { e.FirstBackupDone = true; _log.Log("  one-off backup of NEW VM done - please mark it Protected or Ignored"); }
-        ApplyRetention(vmDest, e.Retention ?? _s.RetentionCount, src);
-        return error == null ? new(e.Name, "OK", dst) : new(e.Name, "FAILED", "backup OK but " + error);
+        catch (Exception ex) { j.Error = ex.Message; j.Result = new(e.Name, "FAILED", ex.Message); }
     }
 
+    /// <summary>Always try to bring a VM that was running back, even after an error.</summary>
+    void StartPhase(Job j)
+    {
+        var e = j.E;
+        if (j.WasRunning && _s.RestartAfter) { Emit("Restart", _need); string? err = null; RestartVm(e, ref err, j.Verified); j.RestartError = err; }
+        else if (j.WasRunning) _log.Log("  VM left powered OFF: 'turn VMs back on after backup' is disabled");
+    }
+
+    VmResult Finish(Job j)
+    {
+        var e = j.E;
+        if (j.Result != null) return j.Result;
+        e.LastBackup = DateTime.Now;
+        if (e.State == VmState.New) { e.FirstBackupDone = true; _log.Log("  one-off backup of NEW VM done - please mark it Protected or Ignored"); }
+        ApplyRetention(j.VmDest, e.Retention ?? _s.RetentionCount, j.Src);
+        return j.RestartError == null ? new(e.Name, "OK", j.Dst) : new(e.Name, "FAILED", "backup OK but " + j.RestartError);
+    }
+
+    /// <summary>One VM from start to finish: stop, copy, start again.</summary>
+    VmResult BackupOne(VmEntry e, bool dry)
+    {
+        var j = Prepare(e, dry, 0, out var early);
+        if (j == null) return early!;
+        if (dry) { LogDryStop(j); LogDryRest(j); return new(e.Name, "OK", "dry-run only, nothing changed"); }
+        try
+        {
+            Emit("Shutdown");
+            if (!StopPhase(j)) return new(e.Name, "FAILED", j.Error!);
+            CopyPhase(j);
+        }
+        catch (Exception ex) { j.Result = new(e.Name, "FAILED", ex.Message); }
+        finally { StartPhase(j); }
+        return Finish(j);
+    }
+
+    /// <summary>All selected VMs: shut them down one after another (each confirmed down before the next), copy them all, then start them again in reverse order.</summary>
+    void RunBatch(List<VmEntry> targets, bool dry, RunSummary sum)
+    {
+        _log.Log($"Order of work: shut down {targets.Count} VM(s) one after another, each confirmed down before the next one is stopped; then copy them; then start them again in reverse order.");
+        var jobs = new List<Job>(); long accum = 0; int n = 0;
+        foreach (var t in targets)
+        {
+            _idx = ++n; _curVm = t.Name;
+            if (CancelRequested) { sum.Results.Add(new(t.Name, "SKIPPED", "run cancelled")); SetStatus(t.Name, "Skipped"); continue; }
+            var j = Prepare(t, dry, accum, out var early);
+            if (j == null) { sum.Results.Add(early!); SetStatus(t.Name, early!.Status == "FAILED" ? "Failed" : "Skipped"); _log.Log($"RESULT {t.Name}: {early.Status} - {early.Message}"); continue; }
+            accum += j.Need; jobs.Add(j);
+        }
+        if (dry)
+        {
+            _log.Log("  [DRY-RUN] shutdown, in this order:");
+            foreach (var j in jobs) { _log.Log($"--- {j.E.Name} ---"); LogDryStop(j); }
+            _log.Log("  [DRY-RUN] copy, in this order:");
+            foreach (var j in jobs) { _log.Log($"--- {j.E.Name} ---"); LogDryRest(j); sum.Results.Add(new(j.E.Name, "OK", "dry-run only, nothing changed")); }
+            if (jobs.Any(x => x.WasRunning)) _log.Log("  [DRY-RUN] start again, in this order: " + string.Join(", ", Enumerable.Reverse(jobs).Where(x => x.WasRunning).Select(x => x.E.Name)));
+            return;
+        }
+        _need = jobs.Sum(x => x.Need);
+        try
+        {
+            _log.Log("=== Shutdown ===");
+            int i = 0;
+            foreach (var j in jobs)
+            {
+                _idx = ++i; _curVm = j.E.Name; _need = j.Need;
+                if (CancelRequested) { j.Result = new(j.E.Name, "SKIPPED", "run cancelled"); continue; }
+                SetStatus(j.E.Name, "Active"); Emit("Shutdown"); _log.Log($"--- {j.E.Name}: shutting down ---");
+                try { if (!StopPhase(j)) j.Result = new(j.E.Name, "FAILED", j.Error!); }
+                catch (Exception ex) { j.Result = new(j.E.Name, "FAILED", "unexpected error: " + ex.Message); }
+            }
+            _log.Log("=== Copy ===");
+            i = 0;
+            foreach (var j in jobs)
+            {
+                _idx = ++i; _curVm = j.E.Name; _need = j.Need;
+                if (j.Result != null) continue;
+                if (CancelRequested) { j.Result = new(j.E.Name, "SKIPPED", "run cancelled"); continue; }
+                SetStatus(j.E.Name, "Active"); _log.Log($"--- {j.E.Name}: copying ---");
+                CopyPhase(j);
+            }
+        }
+        finally
+        {
+            _log.Log("=== Start again (reverse order) ===");
+            int i = jobs.Count;
+            foreach (var j in Enumerable.Reverse(jobs))
+            {
+                _idx = i--; _curVm = j.E.Name; _need = j.Need;
+                try { StartPhase(j); } catch (Exception ex) { j.RestartError = "restart error: " + ex.Message; _log.Log("  !! " + j.RestartError); }
+            }
+        }
+        foreach (var j in jobs)
+        {
+            VmResult r;
+            try { r = Finish(j); } catch (Exception ex) { r = new(j.E.Name, "FAILED", "unexpected error: " + ex.Message); }
+            if (j.Result == null && j.RestartError != null) r = new(j.E.Name, "FAILED", "backup OK but " + j.RestartError);
+            if (j.Result != null && j.RestartError != null) r = new(r.Name, r.Status, r.Message + "; " + j.RestartError);
+            sum.Results.Add(r);
+            SetStatus(j.E.Name, r.Status == "OK" ? "Done" : r.Status == "FAILED" ? "Failed" : "Skipped");
+            _log.Log($"RESULT {j.E.Name}: {r.Status} - {r.Message}");
+            _s.Save();
+        }
+        Emit("Done", sum.Results.Any(r => r.Status == "OK") ? _need : 0);
+        lock (_queue) if (_phaseSecs.Count > 0) _log.Log("  phase times: " + string.Join(", ", new[] { "Shutdown", "Copy", "Verify", "Restart" }.Where(p => _phaseSecs.ContainsKey(p)).Select(p => $"{p.ToLowerInvariant()} {FmtSecs(_phaseSecs[p])}")) + $", total {FmtSecs(_phaseSecs.Values.Sum())}");
+    }
     void RestartVm(VmEntry e, ref string? error, bool _)
     {
         try
@@ -563,6 +700,7 @@ public class BackupEngine
 
     public static long HeadroomFor(long need, int pct) => Math.Max(1L << 30, need / 100 * pct);
 }
+
 
 
 

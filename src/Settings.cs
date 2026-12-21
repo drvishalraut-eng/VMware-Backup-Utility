@@ -87,6 +87,7 @@ public class AppSettings
     public bool VerifyHash { get; set; }             // off by default (extends downtime)
     public string ThemeChoice { get; set; } = "auto";   // auto = follow Windows, or day / night
     public string UiMode { get; set; } = "wizard";      // wizard or advanced
+    public bool ShutdownAllFirst { get; set; } = true;  // stop every VM in order (each confirmed down by ping), copy all, then start them again in reverse order
     public bool RestartAfter { get; set; } = true;      // turn VMs that were running back on after backup
     public string ChecksumKind { get; set; } = "sha256"; // used when VerifyHash is on: crc32 or sha256
     public double LastMBps { get; set; }                // measured copy speed, used to fit the allowed window
@@ -163,6 +164,7 @@ public static class Secret
         catch { return ""; }
     }
 }
+
 
 
 

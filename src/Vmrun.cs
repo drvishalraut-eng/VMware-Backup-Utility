@@ -252,6 +252,9 @@ public class Vmrun
         return false;
     }
 
+    /// <summary>True while the address answers a ping.</summary>
+    public bool PingAnswers(string host) => Probe(host, 0);
+
     static bool Probe(string host, int port)
     {
         try
@@ -267,6 +270,7 @@ public class Vmrun
         catch { return false; }
     }
 }
+
 
 
 

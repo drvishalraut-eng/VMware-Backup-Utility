@@ -113,3 +113,7 @@ Before a manual backup, any drive not checked for 7 days (or never) gets a nudge
 ## Copy engine
 
 The built-in engine reads each source file once, writing in 4 MB blocks while the next block is already being read. Small files copy four at a time. When the checksum option is on, the `.vmdk` checksum is calculated from the same bytes as they are read, so the source is read once and only the copy is read again to verify it. The source is never changed or deleted. Set `"CopyEngine": "robocopy"` in `settings.json` to go back to robocopy. Each run logs the time spent in shutdown, copy, verify and restart, and the transfer window shows the same times on its phase chips.
+
+## Order of a run
+
+With more than one VM selected, the run goes in three steps: (1) the VMs that are running are shut down one after another in run order, and each is confirmed down (vmrun says off, its address stops answering ping, its lock folders are gone) before the next is stopped; (2) every VM is copied and verified; (3) the VMs that were running are started again in reverse order. VMs that were already off are never stopped or started. Set `"ShutdownAllFirst": false` in `settings.json` to go back to one VM at a time (stop, copy, start, next).
