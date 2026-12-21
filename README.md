@@ -109,3 +109,7 @@ Click **Log dump** (wizard page 1, advanced bottom bar, or the tray menu). It cr
 The **Drive health** card on the home screen (wizard page 1, advanced right column, and the tray menu) opens a separate window listing every attached drive with health, wear, temperature, errors and when it was last checked. Nothing runs by itself: **Scan all drives** reads Windows storage (a few seconds), and **Test speed** on a drive writes and reads back a 192 MB temporary file, only when you click it. RAID and virtual disks usually do not expose health and are shown as Unknown.
 
 Before a manual backup, any drive not checked for 7 days (or never) gets a nudge: check now, skip, or cancel. If the backup drive then reports a problem, you are asked again before the run starts. Unattended runs from the tray only send a notification. A failed run or an empty VM list also saves a log dump automatically.
+
+## Copy engine
+
+The built-in engine reads each source file once, writing in 4 MB blocks while the next block is already being read. Small files copy four at a time. When the checksum option is on, the `.vmdk` checksum is calculated from the same bytes as they are read, so the source is read once and only the copy is read again to verify it. The source is never changed or deleted. Set `"CopyEngine": "robocopy"` in `settings.json` to go back to robocopy. Each run logs the time spent in shutdown, copy, verify and restart, and the transfer window shows the same times on its phase chips.

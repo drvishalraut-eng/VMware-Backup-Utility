@@ -25,6 +25,8 @@ public class TransferInfo
     public string Vm = "", Phase = "";      // Phase: Shutdown / Copy / Verify / Restart / Done
     public long Copied, Need;
     public List<QueueItem> Queue = new();
+    public Dictionary<string, double> PhaseSecs = new();   // finished phases of this VM, in seconds
+    public double PhaseNow;                                 // seconds spent so far in the current phase
 }
 
 public class BackupEngine
@@ -41,17 +43,27 @@ public class BackupEngine
     int _idx; string _curVm = "", _phase = ""; long _need;
     volatile Process? _rc;
 
+    readonly Dictionary<string, double> _phaseSecs = new(); DateTime _phaseAt = DateTime.Now;
+    volatile FastCopier? _fc;
     long _lastEmitCopied;
     /// <summary>Re-sends the current state (for a progress window opened mid-run).</summary>
     public void Resend() => Emit(null, _lastEmitCopied);
 
     void Emit(string? phase = null, long copied = 0)
     {
+        if (phase != null && phase != _phase)
+            lock (_queue)
+            {
+                var now = DateTime.Now;
+                if (phase == "Shutdown") _phaseSecs.Clear();
+                else if (_phase.Length > 0 && _phase != "Done") _phaseSecs[_phase] = (_phaseSecs.TryGetValue(_phase, out var v) ? v : 0) + (now - _phaseAt).TotalSeconds;
+                _phaseAt = now;
+            }
         if (phase != null) _phase = phase;
         _lastEmitCopied = copied;
         var h = Transfer; if (h == null) return;
         TransferInfo t;
-        lock (_queue) t = new TransferInfo { Index = _idx, Count = _queue.Count, Vm = _curVm, Phase = _phase, Copied = copied, Need = _need, Queue = _queue.Select(q => new QueueItem { Name = q.Name, Bytes = q.Bytes, Status = q.Status }).ToList() };
+        lock (_queue) t = new TransferInfo { Index = _idx, Count = _queue.Count, Vm = _curVm, Phase = _phase, Copied = copied, Need = _need, Queue = _queue.Select(q => new QueueItem { Name = q.Name, Bytes = q.Bytes, Status = q.Status }).ToList(), PhaseSecs = new Dictionary<string, double>(_phaseSecs), PhaseNow = _phase == "Done" ? 0 : (DateTime.Now - _phaseAt).TotalSeconds };
         try { h(t); } catch { }
     }
 
@@ -63,6 +75,8 @@ public class BackupEngine
     /// <summary>Pauses or resumes the copy in progress. The VM stays off while paused.</summary>
     public void SetPaused(bool pause)
     {
+        var fc = _fc;
+        if (fc != null) { fc.SetPaused(pause); _log.Log(pause ? "  copy paused (VM stays off)" : "  copy resumed"); return; }
         var p = _rc;
         if (p == null) return;
         try
@@ -214,6 +228,7 @@ public class BackupEngine
                 sum.Results.Add(r);
                 SetStatus(t.Name, r.Status == "OK" ? "Done" : r.Status == "FAILED" ? "Failed" : "Skipped");
                 Emit("Done", r.Status == "OK" ? _need : 0);
+                lock (_queue) if (_phaseSecs.Count > 0) _log.Log("  phase times: " + string.Join(", ", new[] { "Shutdown", "Copy", "Verify", "Restart" }.Where(p => _phaseSecs.ContainsKey(p)).Select(p => $"{p.ToLowerInvariant()} {FmtSecs(_phaseSecs[p])}")) + $", total {FmtSecs(_phaseSecs.Values.Sum())}");
                 _log.Log($"RESULT {t.Name}: {r.Status} - {r.Message}");
                 _s.Save();
             }
@@ -233,6 +248,8 @@ public class BackupEngine
         if (!dry) Mailer.SendIfNeeded(_s, _log, sum);
         return sum;
     }
+
+    static string FmtSecs(double s) { var t = TimeSpan.FromSeconds(Math.Round(s)); return t.TotalHours >= 1 ? $"{(int)t.TotalHours}h {t.Minutes:00}m {t.Seconds:00}s" : $"{(int)t.TotalMinutes}m {t.Seconds:00}s"; }
 
     /// <summary>True while any copy of the app is running a backup (the run lock is held).</summary>
     public static bool RunLocked()
@@ -285,7 +302,7 @@ public class BackupEngine
         {
             if (wasRunning) _log.Log($"  [DRY-RUN] would: vmrun stop \"{e.Id}\" soft (timeout {_s.ShutdownTimeoutSec}s{(_s.AllowHardStop ? ", then hard" : ", no hard stop")})");
             _log.Log("  [DRY-RUN] would: confirm off and .lck cleared");
-            _log.Log($"  [DRY-RUN] would: robocopy \"{src}\" \"{dst}\" /MIR /R:2 /W:5");
+            _log.Log(_s.CopyEngine.Equals("robocopy", StringComparison.OrdinalIgnoreCase) ? $"  [DRY-RUN] would: robocopy \"{src}\" \"{dst}\" /MIR /R:2 /W:5" : $"  [DRY-RUN] would: copy \"{src}\" to \"{dst}\" with the built-in engine (one read pass{(HashOn(e) ? ", checksum while copying" : "")})");
             _log.Log($"  [DRY-RUN] would: verify file count + size{(HashOn(e) ? " + " + KindName + " of .vmdk" : "")}");
             if (wasRunning) _log.Log(_s.RestartAfter ? $"  [DRY-RUN] would: vmrun start \"{e.Id}\" nogui, then wait for guest to answer" : "  [DRY-RUN] would leave the VM powered OFF afterwards (restart option is disabled)");
             _log.Log($"  [DRY-RUN] would: keep last {e.Retention ?? _s.RetentionCount} verified backups, delete older after success");
@@ -302,10 +319,25 @@ public class BackupEngine
 
             Directory.CreateDirectory(vmDest);
             var rcLog = Path.Combine(AppSettings.LogDir, $"robocopy-{Sanitize(e.Name)}-{stamp}.log");
-            _log.Log($"  copying to {dst}  (robocopy log: {rcLog})");
+            Dictionary<string, string>? srcHashes = null;
+            bool useRobo = _s.CopyEngine.Equals("robocopy", StringComparison.OrdinalIgnoreCase);
+            _log.Log($"  copying to {dst}  ({(useRobo ? "robocopy log" : "copy log")}: {rcLog})");
             Emit("Copy");
             var sw = Stopwatch.StartNew();
-            int rc = Robocopy(src, dst, rcLog);
+            int rc;
+            if (useRobo) rc = Robocopy(src, dst, rcLog);
+            else
+            {
+                var fc = new FastCopier(); _fc = fc; bool hashOn = HashOn(e);
+                using (new System.Threading.Timer(_ => { try { Emit("Copy", Math.Min(fc.Copied, Math.Max(_need, 1))); } catch { } }, null, 0, 1000))
+                {
+                    var res = fc.Run(src, dst, rel => hashOn && rel.EndsWith(".vmdk", StringComparison.OrdinalIgnoreCase), Crc, _log.Log, rcLog);
+                    rc = res.Ok ? 0 : 8; srcHashes = hashOn ? res.Hashes : null;
+                    foreach (var er in res.Errors.Take(5)) _log.Log("  copy error: " + er);
+                }
+                _fc = null;
+                if (rc == 0) _log.Log($"  copy engine finished: all files copied");
+            }
             sw.Stop();
             if (rc < 8 && need > (256L << 20) && sw.Elapsed.TotalSeconds > 3)
             {
@@ -313,10 +345,10 @@ public class BackupEngine
                 _s.LastMBps = _s.LastMBps <= 0 ? mbps : _s.LastMBps * .5 + mbps * .5;
                 _log.Log($"  copy speed {mbps:0} MB/s (planning estimate now {_s.LastMBps:0} MB/s)");
             }
-            if (rc >= 8) { error = $"robocopy failed (exit {rc}); partial copy left at {dst}"; return new(e.Name, "FAILED", error); }
+            if (rc >= 8) { error = $"{(useRobo ? "robocopy" : "copy")} failed (exit {rc}); partial copy left at {dst}"; return new(e.Name, "FAILED", error); }
 
             Emit("Verify", need);
-            var vr = Verify(src, dst, HashOn(e));
+            var vr = Verify(src, dst, HashOn(e), srcHashes);
             if (vr != null) { error = "verification failed: " + vr + $" (partial copy left at {dst})"; return new(e.Name, "FAILED", error); }
             verified = true;
             File.WriteAllText(Path.Combine(dst, Marker), JsonSerializer.Serialize(new { vm = e.Name, source = src, finished = DateTime.Now, bytes = need }));
@@ -415,7 +447,7 @@ public class BackupEngine
         return p.ExitCode;
     }
 
-    string? Verify(string src, string dst, bool hash)
+    string? Verify(string src, string dst, bool hash, Dictionary<string, string>? srcHashes = null)
     {
         var a = Directory.EnumerateFiles(src, "*", SearchOption.AllDirectories).Select(f => new FileInfo(f)).ToList();
         var b = Directory.EnumerateFiles(dst, "*", SearchOption.AllDirectories).Select(f => new FileInfo(f)).ToList();
@@ -423,7 +455,22 @@ public class BackupEngine
         _log.Log($"  verify: source {a.Count} files / {sa} bytes, copy {b.Count} files / {sb} bytes");
         if (a.Count != b.Count) return $"file count differs ({a.Count} vs {b.Count})";
         if (sa != sb) return $"total size differs ({sa} vs {sb})";
-        if (hash)
+        if (hash && srcHashes != null)
+        {
+            // the source was hashed while it was being copied: only the copy is read again
+            string? bad = null;
+            Parallel.ForEach(a.Where(f => f.Extension.Equals(".vmdk", StringComparison.OrdinalIgnoreCase)), new ParallelOptions { MaxDegreeOfParallelism = 2 }, f =>
+            {
+                var rel = Path.GetRelativePath(src, f.FullName);
+                _log.Log($"  checking {rel} on the copy ({KindName}) ...");
+                if (!srcHashes.TryGetValue(rel, out var want)) { bad ??= $"no source checksum recorded for {rel}"; return; }
+                var got = Sum(Path.Combine(dst, rel));
+                if (got != want) bad ??= $"{KindName} mismatch on {rel}";
+            });
+            if (bad != null) return bad;
+            _log.Log($"  {KindName} of .vmdk files matches (source hashed while copying)");
+        }
+        else if (hash)
         {
             foreach (var f in a.Where(f => f.Extension.Equals(".vmdk", StringComparison.OrdinalIgnoreCase)))
             {
@@ -514,6 +561,18 @@ public class BackupEngine
 
     public static long HeadroomFor(long need, int pct) => Math.Max(1L << 30, need / 100 * pct);
 }
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

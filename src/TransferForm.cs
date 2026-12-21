@@ -18,6 +18,7 @@ public class TransferForm : Form
     readonly System.Windows.Forms.Timer _tick = new() { Interval = 1000 };
     readonly DateTime _start = DateTime.Now;
     volatile TransferInfo? _latest;
+    DateTime _latestAt = DateTime.Now;
     string _lastVm = "";
     long _lastCopied; double _ema, _peakV, _sumV; int _n;
     bool _finished, _paused;
@@ -128,7 +129,7 @@ public class TransferForm : Form
 
     void OnTransfer(TransferInfo t)
     {
-        _latest = t;
+        _latest = t; _latestAt = DateTime.Now;
         if (IsHandleCreated && !IsDisposed) BeginInvoke(() => Render(t));
     }
 
@@ -157,8 +158,21 @@ public class TransferForm : Form
         _pause.Enabled = !_finished && (t.Phase == "Copy" || _paused);
     }
 
+    /// <summary>Each phase chip shows the time spent in it; the running phase ticks up live.</summary>
+    void UpdateChips()
+    {
+        var t = _latest; if (t == null) return;
+        for (int i = 0; i < Phases.Length; i++)
+        {
+            double sec = t.PhaseSecs.TryGetValue(Phases[i], out var v) ? v : 0;
+            if (t.Phase == Phases[i] && !_finished) sec += t.PhaseNow + (DateTime.Now - _latestAt).TotalSeconds;
+            _chips[i].Text = sec >= 1 ? $"{Phases[i]}  {Dur(TimeSpan.FromSeconds(sec))}" : Phases[i];
+        }
+    }
+
     void Sample()
     {
+        UpdateChips();
         _elapsed.Value = Dur(DateTime.Now - _start);
         var t = _latest; if (t == null) return;
         if (t.Vm != _lastVm) { _lastVm = t.Vm; _lastCopied = 0; _ema = 0; }
@@ -175,7 +189,7 @@ public class TransferForm : Form
     public void Finish(RunSummary sum)
     {
         if (InvokeRequired) { BeginInvoke(() => Finish(sum)); return; }
-        _finished = true; _tick.Stop();
+        _finished = true; _tick.Stop(); UpdateChips();
         int ok = sum.Results.Count(r => r.Status == "OK"), bad = sum.Failures, skip = sum.Results.Count(r => r.Status == "SKIPPED");
         _vm.Text = bad == 0 ? "Finished" : "Finished with problems";
         _of.Text = $"{ok} backed up, {bad} failed, {skip} skipped";
@@ -200,5 +214,9 @@ public class TransferForm : Form
         foreach (var l in new[] { "12:26:38  --- db02 ---", "12:26:38    size 142.0 GB, free on destination 1810.4 GB, headroom 7.1 GB", "12:26:40    VM is running", "12:27:02    VM is off", "12:27:07    confirmed off, no .lck left", "12:27:07    copying to E:\\Backups\\db02\\20261221-1226", "12:31:44    copying vmware.log 87%" }) _log.Add(l);
     }
 }
+
+
+
+
 
 

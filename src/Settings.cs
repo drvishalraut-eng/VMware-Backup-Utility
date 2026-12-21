@@ -103,6 +103,7 @@ public class AppSettings
     public DiskCheckInfo? DiskCheck { get; set; }
     public List<DriveRecord> Drives { get; set; } = new();   // every physical drive, last health read and speed test
     public int DiskCheckDays { get; set; } = 7;      // the disk check is repeated automatically this often (tray) and reused until then (wizard)
+    public string CopyEngine { get; set; } = "fast";     // "fast" (built-in, hashes while copying) or "robocopy"
     public bool UseSharedHost { get; set; } = true;   // also ask the Workstation Server (shared VMs); if it does not answer, only local library VMs are used
 
     static AppSettings? _shared;
@@ -162,6 +163,7 @@ public static class Secret
         catch { return ""; }
     }
 }
+
 
 
 
