@@ -22,3 +22,5 @@ tests/state.txt
 
 # keep the app icon sources
 !assets/*.png
+
+WCF-log-dump-*.zip

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -41,9 +41,14 @@ public class BackupEngine
     int _idx; string _curVm = "", _phase = ""; long _need;
     volatile Process? _rc;
 
+    long _lastEmitCopied;
+    /// <summary>Re-sends the current state (for a progress window opened mid-run).</summary>
+    public void Resend() => Emit(null, _lastEmitCopied);
+
     void Emit(string? phase = null, long copied = 0)
     {
         if (phase != null) _phase = phase;
+        _lastEmitCopied = copied;
         var h = Transfer; if (h == null) return;
         TransferInfo t;
         lock (_queue) t = new TransferInfo { Index = _idx, Count = _queue.Count, Vm = _curVm, Phase = _phase, Copied = copied, Need = _need, Queue = _queue.Select(q => new QueueItem { Name = q.Name, Bytes = q.Bytes, Status = q.Status }).ToList() };
@@ -83,10 +88,16 @@ public class BackupEngine
             : id;
     }
 
+    /// <summary>How many VMs VMware itself listed in the last Discover (0 means vmrun answered but showed nothing).</summary>
+    public int ListedCount { get; private set; }
+
     public List<VmEntry> Discover()
     {
         var running = _vm.ListRunning();
-        var all = running.Concat(_vm.ListRegistered()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var reg = _vm.ListRegistered();
+        var all = running.Concat(reg).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        ListedCount = all.Count;
+        _log.Log($"VMware listed {running.Count} running and {reg.Count} registered VM(s).");
         var now = DateTime.Now;
         foreach (var id in all)
         {
@@ -213,12 +224,22 @@ public class BackupEngine
             _log.Log("RUN ERROR: " + ex.Message);
         }
 
+        if (_honorWindow || honorWindow)
+            if (sum.Results.Any(r => r.Status is "OK" or "FAILED") && !dry) { _s.Schedule.LastRun = DateTime.Now; try { _s.Save(); } catch { } }
         _log.Log("=== Summary ===");
         foreach (var r in sum.Results) _log.Log($"  {r.Status,-8} {r.Name}: {r.Message}");
         foreach (var u in sum.Unreviewed) _log.Log("  REVIEW   " + u);
         _log.Log($"=== finished, {sum.Failures} failure(s) ===");
         if (!dry) Mailer.SendIfNeeded(_s, _log, sum);
         return sum;
+    }
+
+    /// <summary>True while any copy of the app is running a backup (the run lock is held).</summary>
+    public static bool RunLocked()
+    {
+        var p = Path.Combine(AppSettings.BaseDir, "run.lock");
+        if (!File.Exists(p)) return false;
+        try { using var f = new FileStream(p, FileMode.Open, FileAccess.ReadWrite, FileShare.None); return false; } catch (IOException) { return true; } catch { return false; }
     }
 
     FileStream? AcquireLock()
@@ -493,3 +514,6 @@ public class BackupEngine
 
     public static long HeadroomFor(long need, int pct) => Math.Max(1L << 30, need / 100 * pct);
 }
+
+
+

@@ -110,6 +110,13 @@ static class Program
             using var bmp = new Bitmap(f.Width, f.Height);
             f.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size)); bmp.Save(args[ui + 1]); return 0;
         }
+        var bgp = Array.IndexOf(args, "--bg-png");
+        if (bgp >= 0 && bgp + 1 < args.Length)
+        {
+            using var f = new BackgroundDialog(); f.Show();
+            var end = DateTime.Now.AddSeconds(3); while (DateTime.Now < end) { Application.DoEvents(); Thread.Sleep(50); }
+            using var bmp = new Bitmap(f.Width, f.Height); f.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size)); bmp.Save(args[bgp + 1]); return 0;
+        }
         if (args.Contains("--about")) { Application.Run(new AboutForm()); return 0; }
         var wz = Array.IndexOf(args, "--wizard-png");   // test helper: render wizard page N to a PNG
         if (wz >= 0 && wz + 2 < args.Length)
@@ -125,8 +132,11 @@ static class Program
             using var bmp = new Bitmap(f.Width, f.Height);
             f.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size)); bmp.Save(args[wz + 1]); return 0;
         }
-        Shell.Start(args.Contains("--advanced") ? "advanced" : args.Contains("--wizard") ? "wizard" : null);
+        if (args.Contains("--log-dump")) { Console.WriteLine(LogDump.Create(AppSettings.Shared)); return 0; }
+        Shell.Start(args.Contains("--advanced") ? "advanced" : args.Contains("--wizard") ? "wizard" : null, trayOnly: args.Contains("--tray"));
         return 0;
     }
 }
+
+
 

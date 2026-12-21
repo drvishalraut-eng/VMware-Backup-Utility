@@ -90,3 +90,16 @@ Requires the .NET 8 SDK. Output: `dist\WCF-VM-Backup.exe`.
 ## Known limits
 
 Tested here only against a fake `vmrun` (`tests\fake-vmrun.cmd`) on Windows 10. Real WS15 output (`list`, `listRegisteredVM`, datastore path form) must be confirmed on your server with a **Dry run** first. The mail path was not tested.
+
+## Tray, watcher and notifications
+
+Open **Background...** (advanced view) or **Tray, start with Windows, watcher, notifications...** (wizard, Options page).
+
+- **Start with Windows**: adds a per-user start-up entry that opens the app straight into the tray (no Administrator needed).
+- **Minimise to tray / keep running when I close the window**: the tray icon stays; right-click it for Open, Back up now, Show progress, Exit.
+- **Watcher**: starts your schedule (day and start hour from the Schedule page, plus the allowed window) from the tray, no Task Scheduler entry needed. A missed start is caught up while the window is still open. Every 10 minutes it also checks VMware for VMs it has not seen and tells you.
+- **Notifications**: Quiet (failures only), Normal (start, finish, problems, new VMs) or Talkative (every step, with 25/50/75 % copy milestones). Talkative is the default. Use **Send a test** to check that Windows shows them.
+
+## If the VM list is empty: Log dump
+
+Click **Log dump** (wizard page 1, advanced bottom bar, or the tray menu). It creates `WCF-log-dump-<time>.zip` next to the exe with recent logs, the raw answers of several vmrun list commands, VMware services and ports, the datastore folders, your settings (passwords removed) and system info. Send that one file. It only runs list commands; nothing is started or stopped.

@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -47,6 +47,18 @@ public class ScheduleSettings
     public string Time { get; set; } = "02:00";      // when the job starts
     public bool WindowEnabled { get; set; }          // only start VMs that can finish inside the window
     public string WindowEnd { get; set; } = "06:00";
+    public bool UseWatcher { get; set; }             // the tray watcher starts this schedule (runs while someone is logged in)
+    public DateTime? LastRun { get; set; }           // last scheduled/watcher run that actually processed a VM
+}
+
+/// <summary>Tray, start-with-Windows and notification preferences.</summary>
+public class TraySettings
+{
+    public bool StartWithWindows { get; set; }       // HKCU Run entry, opens straight into the tray
+    public bool MinimizeToTray { get; set; } = true;
+    public bool CloseToTray { get; set; }            // the close button hides to the tray (always on while the watcher is in use)
+    public bool WatchNewVms { get; set; } = true;    // notify when VMware lists a VM the app has not seen
+    public string NotifyLevel { get; set; } = "talkative";   // quiet (failures) / normal / talkative (every step)
 }
 
 public class AppSettings
@@ -77,6 +89,12 @@ public class AppSettings
     public List<VmEntry> Vms { get; set; } = new();
     public EmailSettings Email { get; set; } = new();
     public ScheduleSettings Schedule { get; set; } = new();
+    public TraySettings Tray { get; set; } = new();
+
+    static AppSettings? _shared;
+    static readonly object SaveLock = new();
+    /// <summary>One instance shared by the windows, the tray and the watcher, so nobody saves a stale copy over another.</summary>
+    public static AppSettings Shared => _shared ??= Load();
 
     // ---- persistence (portable: next to the exe) ----
     public static string BaseDir => Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
@@ -107,9 +125,12 @@ public class AppSettings
 
     public void Save()
     {
-        var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Opt));
-        File.Move(tmp, FilePath, true);
+        lock (SaveLock)
+        {
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(this, Opt));
+            File.Move(tmp, FilePath, true);
+        }
     }
 }
 
@@ -127,3 +148,4 @@ public static class Secret
         catch { return ""; }
     }
 }
+

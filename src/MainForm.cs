@@ -2,7 +2,7 @@
 
 public class MainForm : Form
 {
-    AppSettings _s = AppSettings.Load();
+    AppSettings _s = AppSettings.Shared;
     readonly ThemedGrid _grid = new();
     readonly LogBox _log = new();
     readonly Field _dest = new(), _url = new(), _user = new(), _pass = new() { UseSystemPasswordChar = true }, _vmrun = new();
@@ -139,6 +139,8 @@ public class MainForm : Form
         bl.Controls.Add(Btn("Schedule...", (_, _) => ScheduleDialog()));
         bl.Controls.Add(Btn("Email alerts...", (_, _) => EmailDialog()));
         bl.Controls.Add(Btn("Save settings", (_, _) => { Collect(); Log("Settings saved to " + AppSettings.FilePath); }));
+        bl.Controls.Add(Btn("Background...", (_, _) => { using var d = new BackgroundDialog(); d.ShowDialog(this); }, FlatButton.Kind.Secondary, false));
+        FlatButton? ld = null; ld = Btn("Log dump", async (_, _) => await LogDump.RunUi(this, _s, ld), FlatButton.Kind.Ghost, false); bl.Controls.Add(ld);
         bl.Controls.Add(Btn("Open logs", (_, _) => { Directory.CreateDirectory(AppSettings.LogDir); System.Diagnostics.Process.Start("explorer.exe", AppSettings.LogDir); }, FlatButton.Kind.Ghost, false));
         var br = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false };
         var dry = Btn("Dry run", async (_, _) => await RunBackup(true));
@@ -153,6 +155,7 @@ public class MainForm : Form
         FormClosed += (_, _) => Theme.Changed -= OnTheme;
         Theme.Apply(this); StyleRows();
         Shown += (_, _) => { Theme.TitleBar(this); _dest.Box.SelectionLength = 0; ActiveControl = null; };
+        TrayHooks.Attach(this);
         Load += async (_, _) => { if (File.Exists(_vmrun.Text)) await RefreshVms(); else Log("Set the path to vmrun.exe, then click Refresh VMs."); };
     }
 
@@ -241,6 +244,7 @@ public class MainForm : Form
             }
             StyleRows();
             Log($"{_s.Vms.Count} VM(s) known. Shaded rows are new and need your decision.");
+            if (_engine.ListedCount == 0) Log("VMware returned no VMs. Click Log dump and send the zip.");
             _sizes.Clear(); DebounceSpace();
         }
         catch (Exception ex) { Log("Refresh failed: " + ex.Message); }
@@ -266,7 +270,7 @@ public class MainForm : Form
             else MessageBox.Show(this, sum.Failures == 0 ? "Finished with no failures." : $"{sum.Failures} failure(s). See the log.", Brand.Product);
         }
         catch (Exception ex) { Log("Run failed: " + ex.Message); tf?.Finish(new RunSummary()); }
-        finally { SetBusy(false); _s = AppSettings.Load(); await RefreshVms(); }
+        finally { SetBusy(false); _s = AppSettings.Shared; await RefreshVms(); }
     }
 
     void DebounceSpace() { _spaceTimer.Stop(); _spaceTimer.Start(); }
@@ -380,3 +384,8 @@ public class MainForm : Form
         StartPosition = FormStartPosition.CenterParent, Font = new Font("Segoe UI", 9.5f), Icon = Brand.AppIcon(), BackColor = Theme.Bg, ShowInTaskbar = false
     };
 }
+
+
+
+
+

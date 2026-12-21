@@ -7,7 +7,7 @@ public class WizardForm : Form
     static readonly string[] Days = { "DAILY", "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
     static readonly string[] DayNames = { "Every day", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
 
-    AppSettings _s = AppSettings.Load();
+    AppSettings _s = AppSettings.Shared;
     readonly StepBar _steps = new() { Titles = Titles };
     readonly Panel _host = new() { Dock = DockStyle.Fill };
     readonly CardPanel[] _pages = new CardPanel[5];
@@ -83,6 +83,7 @@ public class WizardForm : Form
         Theme.Changed += OnTheme; FormClosed += (_, _) => Theme.Changed -= OnTheme;
         Theme.Apply(this);
         Shown += async (_, _) => { Theme.TitleBar(this); await RefreshVms(); };
+        TrayHooks.Attach(this);
         Go(0);
     }
 
@@ -141,7 +142,8 @@ public class WizardForm : Form
         var scan = new FlatButton("Find more VMs on disk..."); scan.Click += (_, _) => ScanForVms();
         var conn = new FlatButton("Connection...", FlatButton.Kind.Ghost); conn.Click += (_, _) => ConnectionDialog();
         _p1Status.Margin = new Padding(8, 10, 0, 0);
-        row.Controls.AddRange(new Control[] { refresh, scan, conn, _p1Status });
+        FlatButton? dump = null; dump = new FlatButton("Log dump", FlatButton.Kind.Ghost); dump.Click += async (_, _) => await LogDump.RunUi(this, _s, dump);
+        row.Controls.AddRange(new Control[] { refresh, scan, conn, dump, _p1Status });
         t.Controls.Add(row);
         _grid.Dock = DockStyle.Fill;
         _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "run", HeaderText = "BACK UP", Width = 78 });
@@ -169,8 +171,9 @@ public class WizardForm : Form
             var rows = await Task.Run(() => { eng.Discover(); return _s.Vms.ToDictionary(v => v.Id, v => eng.Hints(v)); });
             _s.Save(); _hints = rows;
             FillGrid();
+            if (eng.ListedCount == 0) { _p1Status.Role = Role.Warn; _p1Status.Text = "VMware returned no VMs. Click Log dump and send me the zip."; }
         }
-        catch (Exception ex) { _p1Status.Role = Role.Bad; _p1Status.Text = "Could not list VMs: " + ex.Message; }
+        catch (Exception ex) { _p1Status.Role = Role.Bad; _p1Status.Text = "Could not list VMs: " + ex.Message + "  (Log dump collects the details)"; }
         finally { SetBusy(false); }
     }
 
@@ -361,7 +364,9 @@ public class WizardForm : Form
         t.Controls.Add(tr);
         t.Controls.Add(_hard);
         t.Controls.Add(new Lbl("Off by default. If a VM will not shut down on its own, it is refused and left alone unless this is on.", Role.Muted, 9f) { MaximumSize = new Size(780, 0), Margin = new Padding(28, 0, 0, 14) });
-        t.Controls.Add(new Lbl("Email alerts for failures are in the Advanced view.", Role.Muted, 9f));
+        var bg = new FlatButton("Tray, start with Windows, watcher, notifications..."); bg.Click += (_, _) => { using var d = new BackgroundDialog(); d.ShowDialog(this); };
+        t.Controls.Add(bg);
+        t.Controls.Add(new Lbl("Email alerts for failures are in the Advanced view.", Role.Muted, 9f) { Margin = new Padding(0, 10, 0, 0) });
         p.Controls.Add(t);
         _sum.CheckedChanged += (_, _) => _kind.Enabled = _sum.Checked;
         _restart.CheckedChanged += (_, _) =>
@@ -591,6 +596,11 @@ public class ScanDialog : Form
         _s.Save(); DialogResult = DialogResult.OK; Close();
     }
 }
+
+
+
+
+
 
 
 

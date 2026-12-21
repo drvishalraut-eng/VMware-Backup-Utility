@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
@@ -51,14 +51,19 @@ public class Vmrun
     public List<string> ListRunning()
     {
         var (c, o) = Exec(new[] { "list" }, 60, quiet: true);
-        if (c != 0) throw new InvalidOperationException("vmrun list failed: " + o);
-        return ParseVmx(o).ToList();
+        if (c != 0) throw new InvalidOperationException($"vmrun list failed (exit {c}): " + (string.IsNullOrWhiteSpace(o) ? "no output" : o));
+        var l = ParseVmx(o).ToList();
+        if (l.Count == 0 && !o.Contains("Total running VMs: 0")) _log.Log("vmrun list returned no .vmx lines. Raw answer: " + (string.IsNullOrWhiteSpace(o) ? "(empty)" : o.Replace("\r", "").Replace("\n", " | ")));
+        return l;
     }
 
     public List<string> ListRegistered()
     {
         var (c, o) = Exec(new[] { "listRegisteredVM" }, 60, quiet: true);
-        return c == 0 ? ParseVmx(o).ToList() : new List<string>();   // optional: not every build supports it
+        if (c != 0) { _log.Log($"vmrun listRegisteredVM not usable (exit {c}): " + (string.IsNullOrWhiteSpace(o) ? "no output" : o.Replace("\r", "").Replace("\n", " | "))); return new List<string>(); }   // optional: not every build supports it
+        var l = ParseVmx(o).ToList();
+        if (l.Count == 0 && !o.Contains("Total registered VMs: 0")) _log.Log("vmrun listRegisteredVM returned no .vmx lines. Raw answer: " + (string.IsNullOrWhiteSpace(o) ? "(empty)" : o.Replace("\r", "").Replace("\n", " | ")));
+        return l;
     }
 
     public bool IsRunning(string id) =>
@@ -111,3 +116,6 @@ public class Vmrun
         catch { return false; }
     }
 }
+
+
+

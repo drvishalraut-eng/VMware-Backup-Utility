@@ -1,4 +1,4 @@
-namespace WhiteCoatFoundry.VmBackup;
+﻿namespace WhiteCoatFoundry.VmBackup;
 
 /// <summary>Live transfer window: progress, speed, time left, throughput graph, queue and running log.</summary>
 public class TransferForm : Form
@@ -22,9 +22,11 @@ public class TransferForm : Form
     long _lastCopied; double _ema, _peakV, _sumV; int _n;
     bool _finished, _paused;
 
-    public TransferForm(BackupEngine? eng)
+    readonly bool _detached;
+    /// <param name="detached">opened from the tray onto a run the tray owns: closing it only closes the view</param>
+    public TransferForm(BackupEngine? eng, bool detached = false)
     {
-        _eng = eng;
+        _eng = eng; _detached = detached;
         Text = $"{Brand.Company} - {Brand.Product} - Transfer";
         Icon = Brand.AppIcon(); ClientSize = new Size(820, 760); MinimumSize = new Size(760, 700);
         StartPosition = FormStartPosition.CenterParent; Font = new Font("Segoe UI", 9.5f); DoubleBuffered = true;
@@ -113,7 +115,7 @@ public class TransferForm : Form
         Shown += (_, _) => Theme.TitleBar(this);
         FormClosing += (_, e) =>
         {
-            if (!_finished && _eng != null && e.CloseReason == CloseReason.UserClosing)
+            if (!_finished && !_detached && _eng != null && e.CloseReason == CloseReason.UserClosing && !Shell.Bypass.Contains(this))
             {
                 e.Cancel = true;
                 MessageBox.Show(this, "A backup is still running. Use \"Cancel after this VM\" to stop safely - the VM being copied is always restarted.", Brand.Product);
@@ -198,3 +200,5 @@ public class TransferForm : Form
         foreach (var l in new[] { "12:26:38  --- db02 ---", "12:26:38    size 142.0 GB, free on destination 1810.4 GB, headroom 7.1 GB", "12:26:40    VM is running", "12:27:02    VM is off", "12:27:07    confirmed off, no .lck left", "12:27:07    copying to E:\\Backups\\db02\\20261221-1226", "12:31:44    copying vmware.log 87%" }) _log.Add(l);
     }
 }
+
+
