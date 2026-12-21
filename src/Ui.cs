@@ -17,17 +17,19 @@ public static class Theme
     public static bool Night => Mode == ThemeMode.Night;
     static Color C(int day, int night) => Color.FromArgb(unchecked((int)0xFF000000) | (Night ? night : day));
 
-    public static Color Bg => C(0xF1F4F8, 0x0F1215);
-    public static Color Card => C(0xFFFFFF, 0x181C20);
-    public static Color Inset => C(0xF1F4F8, 0x12161A);     // tiles, graph backdrop
-    public static Color Border => C(0xDCE2E9, 0x2A3037);
+    public static Color Bg => C(0xE6ECF3, 0x111418);
+    public static Color Card => C(0xF1F5FA, 0x1A1E24);
+    public static Color Inset => C(0xE1E7EF, 0x13161B);     // sunken areas: tiles, graph, inputs
+    public static Color Border => C(0xD2DAE5, 0x252B33);
     public static Color Text => C(0x1B2430, 0xE7EAED);
     public static Color Muted => C(0x69758A, 0x8B949E);
     public static Color Accent => C(0x14908F, 0x2CC0BE);
     public static Color Good => C(0x0E7C5B, 0x35C58F);
     public static Color Warn => C(0xB26A00, 0xE5A63D);
     public static Color Bad => C(0xB3261E, 0xF2736B);
-    public static Color InputBg => C(0xFFFFFF, 0x0F1316);
+    public static Color InputBg => C(0xE7ECF3, 0x14181D);
+    public static Color ShadowDark => Night ? Color.FromArgb(0, 0, 0) : Color.FromArgb(0x7C, 0x8E, 0xA8);
+    public static Color ShadowLight => Night ? Color.FromArgb(0x3A, 0x44, 0x50) : Color.FromArgb(255, 255, 255);
 
     public static Color For(Role r) => r switch
     {
@@ -98,6 +100,52 @@ public static class Gfx
         if (border is Color bc) using (var p = new Pen(bc)) g.DrawPath(p, path);
     }
 
+    /// <summary>Soft drop shadow (dark, bottom-right) plus a faint highlight (top-left) around a rounded rect.</summary>
+    public static void SoftShadow(Graphics g, RectangleF r, float rad, double depthD = 1, Color? tint = null)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float depth = (float)depthD;
+        int layers = (int)(6 * depth) + 2;
+        var dark = tint ?? Theme.ShadowDark;
+        for (int i = layers; i >= 1; i--)
+        {
+            float e = i * 1.25f;
+            int a = Theme.Night ? 15 : 9;
+            using (var path = Round(new RectangleF(r.X - e + 2.2f * depth, r.Y - e + 3f * depth, r.Width + 2 * e, r.Height + 2 * e), rad + e))
+            using (var b = new SolidBrush(Color.FromArgb(a, dark))) g.FillPath(b, path);
+        }
+        for (int i = 3; i >= 1; i--)
+        {
+            float e = i * 1.1f;
+            using (var path = Round(new RectangleF(r.X - e - 1.6f * depth, r.Y - e - 1.6f * depth, r.Width + 2 * e, r.Height + 2 * e), rad + e))
+            using (var b = new SolidBrush(Color.FromArgb(Theme.Night ? 6 : 26, Theme.ShadowLight))) g.FillPath(b, path);
+        }
+    }
+
+    /// <summary>A surface that stands out from the background.</summary>
+    public static void Raised(Graphics g, RectangleF r, float rad, Color fill, double depth = 1, Color? tint = null)
+    {
+        SoftShadow(g, r, rad, depth, tint);
+        using var path = Round(r, rad); using var b = new SolidBrush(fill); g.FillPath(b, path);
+    }
+
+    /// <summary>A surface pressed into the background (inputs, tiles, tracks).</summary>
+    public static void Inset(Graphics g, RectangleF r, float rad, Color fill)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var path = Round(r, rad);
+        using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+        var st = g.Save(); g.SetClip(path, CombineMode.Intersect);
+        for (int k = 1; k <= 3; k++)
+        {
+            using var m = new Matrix(); m.Translate(k * .9f, k * .9f);
+            using var p2 = (GraphicsPath)path.Clone(); p2.Transform(m);
+            using var pen = new Pen(Color.FromArgb((Theme.Night ? 70 : 34) / k, Theme.ShadowDark), 2f); g.DrawPath(pen, p2);
+        }
+        g.Restore(st);
+        using (var pen = new Pen(Color.FromArgb(Theme.Night ? 14 : 70, Theme.ShadowLight), 1f)) g.DrawPath(pen, path);
+    }
+
     public static Color Blend(Color a, Color b, double t) => Color.FromArgb(
         (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
 
@@ -125,7 +173,7 @@ public class CardPanel : Panel, IThemed
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.Clear(Theme.Bg);
-        Gfx.Fill(e.Graphics, new RectangleF(0, 0, Width, Height), 12, Theme.Card, Theme.Border);
+        Gfx.Raised(e.Graphics, new RectangleF(5, 3, Width - 10, Height - 12), 18, Theme.Card);
     }
     public void ApplyTheme() => Invalidate();
 }
@@ -168,11 +216,11 @@ public class FlatButton : Control, IThemed
     bool _hover, _down;
     public FlatButton(string text, Kind kind = Kind.Secondary)
     {
-        Gfx.Styles(this, true); Text = text; Style = kind; Cursor = Cursors.Hand; Height = 36;
+        Gfx.Styles(this, true); Text = text; Style = kind; Cursor = Cursors.Hand; Height = 42;
         Font = new Font("Segoe UI", 9.5f); Margin = new Padding(0, 0, 8, 0); BackColor = Color.Transparent; AutoSize = true;
     }
     public int MinWidth { get; set; }
-    public override Size GetPreferredSize(Size proposed) => new(Math.Max(MinWidth, TextRenderer.MeasureText(Text, Font).Width + 36), 36);
+    public override Size GetPreferredSize(Size proposed) => new(Math.Max(MinWidth, TextRenderer.MeasureText(Text, Font).Width + 40), 42);
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = _down = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnMouseDown(MouseEventArgs e) { _down = true; Focus(); Invalidate(); base.OnMouseDown(e); }
@@ -186,18 +234,32 @@ public class FlatButton : Control, IThemed
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
-        Color fill, border, text;
+        var g = e.Graphics;
+        var r = new RectangleF(4, 3, Width - 8, Height - 9);          // room around it for the soft shadow
+        Color text; bool en = Enabled;
         switch (Style)
         {
-            case Kind.Primary: fill = Gfx.Blend(Theme.Accent, Theme.Night ? Color.White : Color.Black, _down ? .12 : _hover ? .08 : 0); border = fill; text = Theme.Night ? Color.FromArgb(0x06, 0x24, 0x24) : Color.White; break;
-            case Kind.Ghost: fill = _hover || _down ? Theme.Inset : Color.Transparent; border = Color.Transparent; text = Theme.Muted; if (_hover) text = Theme.Text; break;
-            default: fill = _down ? Theme.Border : _hover ? Gfx.Blend(Theme.Card, Theme.Border, .5) : Theme.Card; border = Theme.Border; text = Theme.Text; break;
+            case Kind.Primary:
+                var acc = Gfx.Blend(Theme.Accent, Theme.Night ? Color.White : Color.Black, _hover ? .08 : 0);
+                text = Theme.Night ? Color.FromArgb(0x05, 0x22, 0x22) : Color.White;
+                if (!en) acc = Gfx.Blend(acc, Theme.Card, .6);
+                if (_down) Gfx.Inset(g, r, 12, Gfx.Blend(acc, Color.Black, .12)); else Gfx.Raised(g, r, 12, acc, .8, Gfx.Blend(Theme.Accent, Theme.ShadowDark, .55));
+                break;
+            case Kind.Ghost:
+                text = _hover ? Theme.Text : Theme.Muted;
+                if (_down) Gfx.Inset(g, r, 12, Theme.InputBg); else if (_hover) Gfx.Raised(g, r, 12, Theme.Card, .6);
+                break;
+            default:
+                text = Theme.Text;
+                var f = _hover ? Gfx.Blend(Theme.Card, Theme.ShadowLight, Theme.Night ? .06 : .35) : Theme.Card;
+                if (!en) f = Gfx.Blend(f, Theme.Bg, .5);
+                if (_down) Gfx.Inset(g, r, 12, Theme.InputBg); else Gfx.Raised(g, r, 12, f, .8);
+                break;
         }
-        if (!Enabled) { text = Gfx.Blend(text, Theme.Card, .55); fill = Gfx.Blend(fill, Theme.Card, .5); }
-        if (Style == Kind.Ghost && fill == Color.Transparent) { }
-        else Gfx.Fill(e.Graphics, new RectangleF(0, 0, Width, Height), 8, fill, border == Color.Transparent ? null : border);
-        if (Focused && ShowFocusCues) using (var p = new Pen(Gfx.Alpha(Theme.Accent, 160)) { DashStyle = DashStyle.Dot }) e.Graphics.DrawRectangle(p, 3, 3, Width - 7, Height - 7);
-        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        if (!en) text = Gfx.Blend(text, Theme.Card, .55);
+        if (Focused && ShowFocusCues) using (var p = new Pen(Gfx.Alpha(Theme.Accent, 170), 1.5f)) { g.SmoothingMode = SmoothingMode.AntiAlias; using var pp = Gfx.Round(new RectangleF(r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2), 13); g.DrawPath(p, pp); }
+        var tr = new Rectangle(0, _down ? 1 : 0, Width, Height - 6);
+        TextRenderer.DrawText(g, Text, Font, tr, text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
     }
     public void ApplyTheme() => Invalidate();
 }
@@ -228,7 +290,8 @@ public class Field : Panel, IThemed
     {
         Control? p = Parent; while (p != null && p is not CardPanel && p is not Form) p = p.Parent;
         e.Graphics.Clear(p is CardPanel ? Theme.Card : Theme.Bg);
-        Gfx.Fill(e.Graphics, new RectangleF(0, 0, Width, Height), 8, Theme.InputBg, _focus ? Theme.Accent : Theme.Border);
+        Gfx.Inset(e.Graphics, new RectangleF(1, 1, Width - 2, Height - 2), 11, Theme.InputBg);
+        if (_focus) { using var pen = new Pen(Gfx.Alpha(Theme.Accent, 190), 1.6f); using var pp = Gfx.Round(new RectangleF(1, 1, Width - 2, Height - 2), 11); e.Graphics.DrawPath(pen, pp); }
     }
     public void ApplyTheme() { Box.BackColor = Theme.InputBg; Box.ForeColor = Theme.Text; Invalidate(); }
 }
@@ -249,7 +312,7 @@ public class Spin : Control, IThemed
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
-        Gfx.Fill(e.Graphics, new RectangleF(0, 0, Width, Height), 8, Theme.InputBg, Theme.Border);
+        Gfx.Inset(e.Graphics, new RectangleF(1, 1, Width - 2, Height - 2), 11, Theme.InputBg);
         var f = new Font("Segoe UI", 12f);
         TextRenderer.DrawText(e.Graphics, ((char)0x2212).ToString(), f, new Rectangle(0, 0, 34, Height), Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         TextRenderer.DrawText(e.Graphics, "+", f, new Rectangle(Width - 34, 0, 34, Height), Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
@@ -275,7 +338,8 @@ public class Check : Control, IThemed
     {
         base.OnPaintBackground(e);
         var r = new RectangleF(1, (Height - 18) / 2f, 18, 18);
-        Gfx.Fill(e.Graphics, r, 5, _c ? Theme.Accent : Theme.InputBg, Focused ? Theme.Text : _c ? Theme.Accent : Theme.Border);
+        if (_c) Gfx.Raised(e.Graphics, r, 6, Theme.Accent, .5, Gfx.Blend(Theme.Accent, Theme.ShadowDark, .5)); else Gfx.Inset(e.Graphics, r, 6, Theme.InputBg);
+        if (Focused) { using var fp = new Pen(Gfx.Alpha(Theme.Accent, 190), 1.5f); using var fpp = Gfx.Round(new RectangleF(r.X - 1.5f, r.Y - 1.5f, r.Width + 3, r.Height + 3), 7); e.Graphics.DrawPath(fp, fpp); }
         if (_c)
         {
             using var pen = new Pen(Theme.Night ? Color.FromArgb(0x06, 0x24, 0x24) : Color.White, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
@@ -297,13 +361,12 @@ public class ThemeToggle : Control, IThemed
     {
         base.OnPaintBackground(e);
         var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
-        Gfx.Fill(g, new RectangleF(0, 0, Width, Height), Height / 2f, Theme.Inset, Theme.Border);
-        float k = Height - 8, x = Theme.Night ? Width - k - 4 : 4;
-        using (var b = new SolidBrush(Theme.Card)) g.FillEllipse(b, x, 4, k, k);
-        using (var p = new Pen(Theme.Border)) g.DrawEllipse(p, x, 4, k, k);
-        float cx = x + k / 2, cy = 4 + k / 2;
+        Gfx.Inset(g, new RectangleF(1, 1, Width - 2, Height - 2), (Height - 2) / 2f, Theme.InputBg);
+        float k = Height - 10, x = Theme.Night ? Width - k - 5 : 5;
+        Gfx.Raised(g, new RectangleF(x, 5, k, k), k / 2f, Theme.Card, .5);
+        float cx = x + k / 2, cy = 5 + k / 2;
         // the icon of the mode that is NOT active sits in the track
-        float ox = Theme.Night ? 4 + k / 2 : Width - k / 2 - 4;
+        float ox = Theme.Night ? 5 + k / 2 : Width - k / 2 - 5;
         if (Theme.Night)
         {   // sun in the track, moon on the knob
             Sun(g, ox, cy, 5f, Theme.Muted);
@@ -341,10 +404,10 @@ public class ProgressBarEx : Control, IThemed
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
-        Gfx.Fill(e.Graphics, new RectangleF(0, 0, Width, Height), Height / 2f, Theme.Inset, Theme.Border);
+        Gfx.Inset(e.Graphics, new RectangleF(0, 0, Width, Height), Height / 2f, Theme.InputBg);
         float w = (float)(Width * _v);
-        if (w >= Height) Gfx.Fill(e.Graphics, new RectangleF(0, 0, w, Height), Height / 2f, Override ?? Theme.Good);
-        else if (w > 1) Gfx.Fill(e.Graphics, new RectangleF(0, 0, Height, Height), Height / 2f, Override ?? Theme.Good);
+        var c = Override ?? Theme.Good;
+        if (w > 1) Gfx.Raised(e.Graphics, new RectangleF(1.5f, 1.5f, Math.Max(Height - 3, w - 3), Height - 3), (Height - 3) / 2f, c, .35, Gfx.Blend(c, Theme.ShadowDark, .6));
     }
     public void ApplyTheme() => Invalidate();
 }
@@ -358,7 +421,7 @@ public class Tile : Control, IThemed
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
-        Gfx.Fill(e.Graphics, new RectangleF(0, 0, Width, Height), 9, Theme.Inset);
+        Gfx.Inset(e.Graphics, new RectangleF(1, 1, Width - 2, Height - 2), 14, Theme.InputBg);
         using var f1 = new Font("Segoe UI", 8.25f); using var f2 = new Font("Segoe UI Semibold", 13f);
         TextRenderer.DrawText(e.Graphics, Title, f1, new Point(12, 9), Theme.Muted, TextFormatFlags.NoPadding);
         TextRenderer.DrawText(e.Graphics, _value, f2, new Point(12, 28), Theme.Text, TextFormatFlags.NoPadding);
@@ -376,9 +439,9 @@ public class Chip : Control, IThemed
     {
         base.OnPaintBackground(e);
         Color text = _state == 2 ? Theme.Good : _state == 1 ? Theme.Accent : Theme.Muted;
-        Color fill = _state == 0 ? Color.Transparent : Gfx.Alpha(text, Theme.Night ? 34 : 26);
-        Color border = _state == 0 ? Theme.Border : Gfx.Alpha(text, 120);
-        Gfx.Fill(e.Graphics, new RectangleF(0, 0, Width, Height), 14, fill, border);
+        var rc = new RectangleF(1, 1, Width - 2, Height - 2);
+        if (_state == 0) Gfx.Inset(e.Graphics, rc, 14, Theme.InputBg);
+        else Gfx.Raised(e.Graphics, new RectangleF(2, 1, Width - 4, Height - 5), 13, Gfx.Blend(Theme.Card, text, Theme.Night ? .16 : .12), .4, Gfx.Blend(text, Theme.ShadowDark, .5));
         using var f = new Font(_state == 0 ? "Segoe UI" : "Segoe UI Semibold", 9f);
         TextRenderer.DrawText(e.Graphics, Text, f, ClientRectangle, text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     }
@@ -395,7 +458,7 @@ public class Graph : Control, IThemed
     {
         base.OnPaintBackground(e);
         var g = e.Graphics;
-        Gfx.Fill(g, new RectangleF(0, 0, Width, Height), 9, Theme.Inset);
+        Gfx.Inset(g, new RectangleF(1, 1, Width - 2, Height - 2), 14, Theme.InputBg);
         using (var gp = new Pen(Gfx.Alpha(Theme.Border, 160)))
             for (int i = 1; i <= 3; i++) g.DrawLine(gp, 8, Height * i / 4f, Width - 8, Height * i / 4f);
         if (Samples.Count < 2) return;
@@ -505,10 +568,12 @@ public class StepBar : Control, IThemed
         {
             float cx = slot * i + slot / 2, cy = 16;
             if (i < n - 1)
-                using (var p = new Pen(i < _cur ? Theme.Accent : Theme.Border, 2f)) g.DrawLine(p, cx + 18, cy, cx + slot - 18, cy);
+                Gfx.Inset(g, new RectangleF(cx + 18, cy - 2.5f, slot - 36, 5), 2.5f, i < _cur ? Gfx.Blend(Theme.InputBg, Theme.Accent, .55) : Theme.InputBg);
             bool done = i < _cur, now = i == _cur;
-            using (var b = new SolidBrush(done ? Theme.Accent : now ? Gfx.Alpha(Theme.Accent, Theme.Night ? 50 : 36) : Theme.Card)) g.FillEllipse(b, cx - 14, cy - 14, 28, 28);
-            using (var p = new Pen(done || now ? Theme.Accent : Theme.Border, 1.6f)) g.DrawEllipse(p, cx - 14, cy - 14, 28, 28);
+            var circ = new RectangleF(cx - 14, cy - 14, 28, 28);
+            if (done) Gfx.Raised(g, circ, 14, Theme.Accent, .5, Gfx.Blend(Theme.Accent, Theme.ShadowDark, .5));
+            else if (now) { Gfx.Inset(g, circ, 14, Theme.InputBg); using var ring = new Pen(Gfx.Alpha(Theme.Accent, 200), 1.8f); g.DrawEllipse(ring, circ.X + 1, circ.Y + 1, 26, 26); }
+            else Gfx.Inset(g, circ, 14, Theme.InputBg);
             if (done)
             {
                 using var pen = new Pen(Theme.Night ? Color.FromArgb(0x06, 0x24, 0x24) : Color.White, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
@@ -532,4 +597,7 @@ public class ThemedList : ListBox, IThemed
     public ThemedList() { BorderStyle = BorderStyle.None; Font = new Font("Segoe UI", 9.5f); IntegralHeight = false; ApplyTheme(); }
     public void ApplyTheme() { BackColor = Theme.InputBg; ForeColor = Theme.Text; Invalidate(); }
 }
+
+
+
 

@@ -1,4 +1,4 @@
-namespace WhiteCoatFoundry.VmBackup;
+﻿namespace WhiteCoatFoundry.VmBackup;
 
 /// <summary>Step-by-step interface: VMs, destination (with disk check), schedule, options, review.</summary>
 public class WizardForm : Form
@@ -64,8 +64,8 @@ public class WizardForm : Form
         // ---- footer
         var foot = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 72, ColumnCount = 3, Padding = new Padding(28, 12, 28, 16) };
         foot.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); foot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); foot.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        foot.Controls.Add(_back); _err.Anchor = AnchorStyles.Left; _err.Margin = new Padding(8, 0, 8, 0); _err.MaximumSize = new Size(640, 0); foot.Controls.Add(_err);
-        _next.Margin = new Padding(0); foot.Controls.Add(_next);
+        foot.Controls.Add(_back, 0, 0); _err.Anchor = AnchorStyles.Left; _err.Margin = new Padding(8, 0, 8, 0); _err.MaximumSize = new Size(640, 0); foot.Controls.Add(_err, 1, 0);
+        _next.Margin = new Padding(0); _next.Anchor = AnchorStyles.Right; foot.Controls.Add(_next, 2, 0);
         _back.Click += (_, _) => Go(_cur - 1);
         _next.Click += async (_, _) => await NextAsync();
 
@@ -251,7 +251,7 @@ public class WizardForm : Form
     void BuildPage2()
     {
         var p = _pages[1] = Page();
-        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoScroll = true };
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
         t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var h = Head("Where should the backups go?"); t.Controls.Add(h); t.SetColumnSpan(h, 2);
         var s = Sub("Pick a drive or folder that is NOT the one the VMs live on. Each VM gets its own folder, with one dated sub-folder per backup."); t.Controls.Add(s); t.SetColumnSpan(s, 2);
@@ -265,12 +265,12 @@ public class WizardForm : Form
         kr.Controls.Add(new Lbl("Older copies are deleted only after the new one is verified.", Role.Muted, 9f) { Margin = new Padding(14, 11, 0, 0) });
         t.Controls.Add(kr); t.SetColumnSpan(kr, 2);
 
-        var hc = new CardPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0), Padding = new Padding(18, 14, 18, 14) };
+        var hc = new CardPanel { Dock = DockStyle.Top, Height = 170, Margin = new Padding(0), Padding = new Padding(18, 14, 18, 14) };
         var hl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true };
         hl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); hl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         hl.Controls.Add(new Lbl("Destination disk check", Role.Muted, 8.75f)); hl.Controls.Add(_runHealth); hl.SetRowSpan(_runHealth, 2);
         hl.Controls.Add(_hTitle);
-        _hDetail.MaximumSize = new Size(700, 0); _hDetail.Margin = new Padding(0, 4, 0, 0); hl.Controls.Add(_hDetail); hl.SetColumnSpan(_hDetail, 2);
+        _hDetail.AutoSize = false; _hDetail.Size = new Size(780, 40); _hDetail.Margin = new Padding(0, 4, 0, 0); hl.Controls.Add(_hDetail); hl.SetColumnSpan(_hDetail, 2);
         _override.Margin = new Padding(0, 8, 0, 0); hl.Controls.Add(_override); hl.SetColumnSpan(_override, 2);
         hc.Controls.Add(hl); t.Controls.Add(hc); t.SetColumnSpan(hc, 2);
         p.Controls.Add(t);
@@ -297,14 +297,18 @@ public class WizardForm : Form
         var dest = _dest.Text.Trim();
         if (dest.Length == 0) { _hTitle.Role = Role.Muted; _hTitle.Text = "Choose a destination first"; return; }
         _runHealth.Enabled = false; _hTitle.Role = Role.Muted; _hTitle.Text = "Checking the disk..."; _hDetail.Text = "Reading drive health and writing a small temporary test file (deleted afterwards).";
-        var r = await Task.Run(() => DiskHealth.Check(dest));
-        if (IsDisposed || dest != _dest.Text.Trim()) { _runHealth.Enabled = true; return; }
-        _health = r; _healthFor = dest;
-        _hTitle.Role = r.Level; _hTitle.Text = (r.Level == Role.Warn ? "Caution - " : r.Level == Role.Bad ? "Problem - " : "") + r.Summary;
-        _hDetail.Text = string.Join("   |   ", r.Details);
-        _hDetail.Parent?.PerformLayout(); _hDetail.Parent?.Parent?.PerformLayout(); _pages[1].PerformLayout();
-        _override.Visible = r.Level == Role.Bad;
-        _runHealth.Text = "Check again"; _runHealth.Enabled = true;
+        try
+        {
+            var r = await Task.Run(() => DiskHealth.Check(dest));
+            if (IsDisposed || dest != _dest.Text.Trim()) return;
+            _health = r; _healthFor = dest;
+            _hTitle.Role = r.Level; _hTitle.Text = (r.Level == Role.Warn ? "Caution - " : r.Level == Role.Bad ? "Problem - " : "") + r.Summary;
+            _hDetail.Text = string.Join("   |   ", r.Details);
+            _override.Visible = r.Level == Role.Bad;
+            _runHealth.Text = "Check again";
+        }
+        catch (Exception ex) { _hTitle.Role = Role.Warn; _hTitle.Text = "The disk check could not run"; _hDetail.Text = ex.Message; }
+        finally { if (!IsDisposed) _runHealth.Enabled = true; }
     }
 
     // ============================================================ page 3: schedule
@@ -587,3 +591,8 @@ public class ScanDialog : Form
         _s.Save(); DialogResult = DialogResult.OK; Close();
     }
 }
+
+
+
+
+

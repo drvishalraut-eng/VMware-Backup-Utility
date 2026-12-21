@@ -152,7 +152,7 @@ public class MainForm : Form
         Theme.Changed += OnTheme;
         FormClosed += (_, _) => Theme.Changed -= OnTheme;
         Theme.Apply(this); StyleRows();
-        Shown += (_, _) => Theme.TitleBar(this);
+        Shown += (_, _) => { Theme.TitleBar(this); _dest.Box.SelectionLength = 0; ActiveControl = null; };
         Load += async (_, _) => { if (File.Exists(_vmrun.Text)) await RefreshVms(); else Log("Set the path to vmrun.exe, then click Refresh VMs."); };
     }
 

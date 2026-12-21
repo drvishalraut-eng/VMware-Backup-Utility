@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 
 namespace WhiteCoatFoundry.VmBackup;
 
@@ -120,6 +120,8 @@ static class Program
             if (args.Contains("--tick-first")) { }
             f.ShowPage(int.Parse(args[wz + 2]));
             end = DateTime.Now.AddSeconds(args.Length > wz + 3 && int.TryParse(args[wz + 3], out var w) ? w : 1); while (DateTime.Now < end) { Application.DoEvents(); Thread.Sleep(50); }
+            var rh = (FlatButton)typeof(WizardForm).GetField("_runHealth", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(f)!;
+            File.WriteAllText(args[wz + 1] + ".txt", $"runHealth text='{rh.Text}' enabled={rh.Enabled} visible={rh.Visible} title='{((Lbl)typeof(WizardForm).GetField("_hTitle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(f)!).Text}'");
             using var bmp = new Bitmap(f.Width, f.Height);
             f.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size)); bmp.Save(args[wz + 1]); return 0;
         }
@@ -127,3 +129,4 @@ static class Program
         return 0;
     }
 }
+
