@@ -75,7 +75,7 @@ public class TrayService : IDisposable
         string[] names = { "Quiet - failures only", "Normal - start, finish, problems", "Talkative - every step" };
         for (int i = 0; i < 3; i++) { int k = i; _miLevel[i] = new ToolStripMenuItem(names[i], null, (_, _) => SetLevel((NotifyLevel)k)); lv.DropDownItems.Add(_miLevel[i]); }
         var exit = new ToolStripMenuItem("Exit", null, (_, _) => Shell.ExitApp());
-        var disk = new ToolStripMenuItem("Check backup disk now", null, (_, _) => TriggerDiskCheck("Reading drive health and running a short speed test."));
+        var disk = new ToolStripMenuItem("Drive health...", null, (_, _) => _ui.Post(_ => DriveHealthForm.ShowSingle(null), null));
         var dump = new ToolStripMenuItem("Create log dump...", null, async (_, _) => await LogDump.RunUi(null, S));
         _menu.Items.AddRange(new ToolStripItem[] { open, new ToolStripSeparator(), _miNow, _miShow, new ToolStripSeparator(), _miWatcher, _miStart, lv, disk, dump, new ToolStripSeparator(), exit });
         _menu.Opening += (_, _) =>
@@ -202,32 +202,12 @@ public class TrayService : IDisposable
                 StartRun($"Scheduled backup ({slot:ddd h:mm tt})", scheduled: true);
                 return;
             }
-            if (!_diskBusy && DateTime.Now >= _diskRetry && DiskCheckCache.Due(S) && InQuietTime()) { _diskBusy = true; Task.Run(() => WeeklyDiskCheck()); }
             if (S.Tray.WatchNewVms && (DateTime.Now - _lastNewVmCheck).TotalMinutes >= 10) { _lastNewVmCheck = DateTime.Now; Task.Run(CheckNewVms); }
         }
         catch (Exception ex) { _watchLog?.Log("watcher tick error: " + ex.Message); }
     }
 
     DateTime _emptyDump = DateTime.MinValue;
-    volatile bool _diskBusy; DateTime _diskRetry = DateTime.MinValue;
-
-    /// <summary>With an allowed window set, the slow disk test only runs inside it; otherwise any time no backup is running.</summary>
-    static bool InQuietTime()
-    {
-        var sc = S.Schedule;
-        if (!sc.WindowEnabled || !TimeSpan.TryParse(sc.Time, out var st) || !TimeSpan.TryParse(sc.WindowEnd, out var en)) return true;
-        var t = DateTime.Now.TimeOfDay;
-        return st <= en ? t >= st && t < en : t >= st || t < en;
-    }
-
-    /// <summary>Runs the disk check now for a reason other than the weekly timer (menu, failed backup).</summary>
-    public void TriggerDiskCheck(string why)
-    {
-        if (_diskBusy || string.IsNullOrWhiteSpace(S.Destination)) return;
-        _diskBusy = true; Notify(NotifyLevel.Talkative, "Checking the backup disk", why, ToolTipIcon.Info);
-        Task.Run(() => WeeklyDiskCheck(why));
-    }
-
     DateTime _dumpAt = DateTime.MinValue;
     /// <summary>Makes a log dump on its own when something goes wrong (at most once per hour) and points to it.</summary>
     public void AutoDump(string why)
@@ -239,25 +219,6 @@ public class TrayService : IDisposable
             try { var p = LogDump.Create(S); Notify(NotifyLevel.Quiet, "Log dump saved", why + " Send this file: " + p, ToolTipIcon.Warning); }
             catch (Exception ex) { _watchLog?.Log("auto log dump failed: " + ex.Message); }
         });
-    }
-
-    void WeeklyDiskCheck(string why = "weekly")
-    {
-        try
-        {
-            var dest = S.Destination;
-            _watchLog ??= new RunLogger("watch");
-            _watchLog.Log(why + " disk check of " + dest);
-            var r = DiskCheckCache.RunAndStore(S, dest);
-            _watchLog.Log($"disk check: {r.Level} - {r.Summary}");
-            if (r.Summary.StartsWith("Destination not reachable")) { _diskRetry = DateTime.Now.AddHours(1); Notify(NotifyLevel.Normal, "Backup disk not reachable", "The weekly disk check could not find " + dest + ". Is the drive connected?", ToolTipIcon.Warning); return; }
-            var text = r.Summary + (r.Details.Count > 0 ? " " + r.Details[0] : "");
-            if (r.Level == Role.Bad) Notify(NotifyLevel.Quiet, "Backup disk problem", text, ToolTipIcon.Error);
-            else if (r.Level == Role.Warn) Notify(NotifyLevel.Normal, "Backup disk: caution", text, ToolTipIcon.Warning);
-            else Notify(NotifyLevel.Talkative, why == "weekly" ? "Weekly disk check" : "Disk check", text, ToolTipIcon.Info);
-        }
-        catch (Exception ex) { _diskRetry = DateTime.Now.AddHours(6); _watchLog?.Log("weekly disk check failed: " + ex.Message); }
-        finally { _diskBusy = false; }
     }
 
     void CheckNewVms()
@@ -309,6 +270,10 @@ public class TrayService : IDisposable
                 _log = new RunLogger(scheduled ? "run" : "tray");
                 _eng = new BackupEngine(S, _log);
                 _eng.Transfer += OnTransfer;
+                var overdue = DriveHealthStore.Overdue(S);
+                if (overdue.Count > 0) Notify(NotifyLevel.Normal, "Drive health is overdue", "Not checked for " + S.DiskCheckDays + "+ days: " + string.Join("; ", overdue.Take(3)) + ". Open Drive health from the tray menu.", ToolTipIcon.Warning);
+                var tgt = DriveHealthStore.For(S, S.Destination);
+                if (tgt != null && DriveHealthStore.Evaluate(tgt).Level == Role.Bad) Notify(NotifyLevel.Quiet, "Backup drive reports a problem", tgt.Name + ": " + DriveHealthStore.Evaluate(tgt).Note, ToolTipIcon.Error);
                 Notify(NotifyLevel.Normal, "Backup starting", reason + ". VMs are shut down one at a time and started again afterwards.", ToolTipIcon.Info);
                 sum = _eng.Run(false, null, honorWindow: scheduled);
                 int ok = sum.Results.Count(r => r.Status == "OK"), bad = sum.Failures, skip = sum.Results.Count(r => r.Status == "SKIPPED");
@@ -319,7 +284,7 @@ public class TrayService : IDisposable
                 if (sum.Unreviewed.Count > 0 && bad == 0) text += $" {sum.Unreviewed.Count} VM(s) waiting for your decision.";
                 Notify(bad > 0 ? NotifyLevel.Quiet : NotifyLevel.Normal, bad > 0 ? "Backup finished with problems" : ok + skip == 0 ? "Nothing to back up" : "Backup finished", text, bad > 0 ? ToolTipIcon.Error : ToolTipIcon.Info);
                 if (S.Schedule.UseWatcher) Notify(NotifyLevel.Talkative, "Next backup", NextText(), ToolTipIcon.Info);
-                if (bad > 0) { _ui.Post(_ => { TriggerDiskCheck("A backup failed, so the backup disk is being checked."); }, null); AutoDump("A backup failed."); }
+                if (bad > 0) AutoDump("A backup failed.");
             }
             catch (Exception ex)
             {
@@ -493,6 +458,11 @@ public class BackgroundDialog : Form
         Theme.Apply(this); Shown += (_, _) => Theme.TitleBar(this);
     }
 }
+
+
+
+
+
 
 
 

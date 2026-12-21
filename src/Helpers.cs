@@ -132,7 +132,7 @@ public static class DiskHealth
         return new(level, summary, details);
     }
 
-    static (double W, double R, bool Ok) SpeedTest(string dir)
+    public static (double W, double R, bool Ok) SpeedTest(string dir)
     {
         const int mb = 192;
         var path = Path.Combine(dir, ".wcf-speedtest-" + Guid.NewGuid().ToString("N")[..8] + ".tmp");
@@ -206,4 +206,5 @@ public static class DiskScan
         return found;
     }
 }
+
 

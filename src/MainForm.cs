@@ -125,7 +125,7 @@ public class MainForm : Form
         con.Controls.Add(ct);
 
         var right = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), AutoScroll = true };
-        right.Controls.Add(con); right.Controls.Add(opt);
+        right.Controls.Add(con); right.Controls.Add(opt); right.Controls.Add(new DriveCard { Margin = new Padding(0, 0, 0, 14) });
 
         var mid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(28, 4, 28, 0) };
         mid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); mid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 320));
@@ -257,6 +257,7 @@ public class MainForm : Form
         Collect();
         var ids = _grid.Rows.Cast<DataGridViewRow>().Where(r => r.Tag is VmEntry && r.Cells["run"].Value is true).Select(r => ((VmEntry)r.Tag!).Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (ids.Count == 0) { MessageBox.Show(this, "Tick at least one VM in the 'Back up' column.", Brand.Product); return; }
+        if (!dry && !DriveHealthStore.Nudge(this, _s)) return;
         if (!dry && MessageBox.Show(this, $"This will shut down and restart {ids.Count} VM(s) while it copies them. Continue?", Brand.Product, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         SetBusy(true);
         TransferForm? tf = null;
@@ -384,6 +385,8 @@ public class MainForm : Form
         StartPosition = FormStartPosition.CenterParent, Font = new Font("Segoe UI", 9.5f), Icon = Brand.AppIcon(), BackColor = Theme.Bg, ShowInTaskbar = false
     };
 }
+
+
 
 
 

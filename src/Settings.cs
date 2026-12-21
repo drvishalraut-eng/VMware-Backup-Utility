@@ -101,6 +101,7 @@ public class AppSettings
     public ScheduleSettings Schedule { get; set; } = new();
     public TraySettings Tray { get; set; } = new();
     public DiskCheckInfo? DiskCheck { get; set; }
+    public List<DriveRecord> Drives { get; set; } = new();   // every physical drive, last health read and speed test
     public int DiskCheckDays { get; set; } = 7;      // the disk check is repeated automatically this often (tray) and reused until then (wizard)
     public bool UseSharedHost { get; set; } = true;   // also ask the Workstation Server (shared VMs); if it does not answer, only local library VMs are used
 
@@ -161,6 +162,7 @@ public static class Secret
         catch { return ""; }
     }
 }
+
 
 
 

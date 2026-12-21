@@ -24,11 +24,8 @@ public class WizardForm : Form
     readonly Field _dest = new();
     readonly Spin _keep = new() { Minimum = 1, Maximum = 99 };
     readonly Lbl _space = new("Choose a destination to check free space.", Role.Muted, 9.5f);
-    readonly Lbl _hTitle = new("Not checked yet", Role.Muted, 11f, true), _hDetail = new("", Role.Muted, 9f);
-    readonly Check _override = new("I understand the risk - use this disk anyway") { Visible = false };
-    readonly FlatButton _runHealth = new("Check the disk");
     readonly System.Windows.Forms.Timer _spaceTimer = new() { Interval = 500 };
-    HealthResult? _health; string _healthFor = ""; int _spaceGen; bool _spaceBlocked;
+    int _spaceGen; bool _spaceBlocked;
     // page 3
     readonly Check _sched = new("Run this backup automatically (recurring job)");
     readonly Drop _day = new() { Width = 170 }, _start = new() { Width = 130 }, _end = new() { Width = 130 };
@@ -103,7 +100,7 @@ public class WizardForm : Form
         for (int k = 0; k < _pages.Length; k++) _pages[k].Visible = k == _cur;
         _steps.Current = _cur; _err.Text = "";
         _back.Visible = _cur > 0; _next.Visible = _cur < _pages.Length - 1;
-        if (_cur == 1) { DebounceSpace(); if (_dest.Text.Trim().Length > 0 && _healthFor != _dest.Text.Trim()) UseCachedOrRun(); }
+        if (_cur == 1) DebounceSpace();
         if (_cur == 4) BuildReview();
     }
 
@@ -118,7 +115,6 @@ public class WizardForm : Form
         {
             if (_dest.Text.Trim().Length == 0) { Fail("Choose where the backups should go."); return; }
             if (_spaceBlocked) { Fail("That destination is inside a VM folder. Choose another location."); return; }
-            if (_health?.Level == Role.Bad && !_override.Checked) { _override.Visible = true; Fail("The disk check found a serious problem. Pick another disk, or tick the box to continue anyway."); return; }
         }
         Go(_cur + 1);
     }
@@ -133,7 +129,7 @@ public class WizardForm : Form
     {
         var p = _pages[0] = Page();
         var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
-        t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); t.RowStyles.Add(new RowStyle(SizeType.Absolute, 108));
         t.Controls.Add(Head("Which VMs should be backed up?"));
         t.Controls.Add(Sub("Shared VMs come first. Ticked VMs are protected: they are backed up on every run. New VMs you leave unticked still get one safety backup before you decide."));
         var row = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = false, Margin = new Padding(0, 0, 0, 10) };
@@ -153,6 +149,7 @@ public class WizardForm : Form
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "info", HeaderText = "NOTES", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
         _grid.EnableTicks();
         t.Controls.Add(_grid);
+        var dc = new DriveCard { Margin = new Padding(0, 10, 0, 0) }; dc.Dock = DockStyle.Fill; t.Controls.Add(dc);
         p.Controls.Add(t);
     }
 
@@ -259,7 +256,7 @@ public class WizardForm : Form
         var s = Sub("Pick a drive or folder that is NOT the one the VMs live on. Each VM gets its own folder, with one dated sub-folder per backup."); t.Controls.Add(s); t.SetColumnSpan(s, 2);
         _dest.Dock = DockStyle.Fill; _dest.Margin = new Padding(0, 0, 8, 4); t.Controls.Add(_dest);
         var browse = new FlatButton("Browse...") { Margin = new Padding(0, 0, 0, 4) };
-        browse.Click += (_, _) => { using var d = new FolderBrowserDialog { SelectedPath = _dest.Text }; if (d.ShowDialog() == DialogResult.OK) { _dest.Text = d.SelectedPath; UseCachedOrRun(); } };
+        browse.Click += (_, _) => { using var d = new FolderBrowserDialog { SelectedPath = _dest.Text }; if (d.ShowDialog() == DialogResult.OK) { _dest.Text = d.SelectedPath; } };
         t.Controls.Add(browse);
         _space.MaximumSize = new Size(820, 0); _space.Margin = new Padding(2, 4, 0, 14); t.Controls.Add(_space); t.SetColumnSpan(_space, 2);
         var kr = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 14) };
@@ -267,20 +264,11 @@ public class WizardForm : Form
         kr.Controls.Add(new Lbl("Older copies are deleted only after the new one is verified.", Role.Muted, 9f) { Margin = new Padding(14, 11, 0, 0) });
         t.Controls.Add(kr); t.SetColumnSpan(kr, 2);
 
-        var hc = new CardPanel { Dock = DockStyle.Top, Height = 170, Margin = new Padding(0), Padding = new Padding(18, 14, 18, 14) };
-        var hl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true };
-        hl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); hl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        hl.Controls.Add(new Lbl("Destination disk check", Role.Muted, 8.75f)); hl.Controls.Add(_runHealth); hl.SetRowSpan(_runHealth, 2);
-        hl.Controls.Add(_hTitle);
-        _hDetail.AutoSize = false; _hDetail.Size = new Size(780, 40); _hDetail.Margin = new Padding(0, 4, 0, 0); hl.Controls.Add(_hDetail); hl.SetColumnSpan(_hDetail, 2);
-        _override.Margin = new Padding(0, 8, 0, 0); hl.Controls.Add(_override); hl.SetColumnSpan(_override, 2);
-        hc.Controls.Add(hl); t.Controls.Add(hc); t.SetColumnSpan(hc, 2);
         p.Controls.Add(t);
 
-        _dest.TextChanged += (_, _) => { _health = null; _healthFor = ""; _override.Visible = false; _override.Checked = false; DebounceSpace(); };
+        _dest.TextChanged += (_, _) => DebounceSpace();
         _keep.ValueChanged += (_, _) => DebounceSpace();
         _spaceTimer.Tick += async (_, _) => { _spaceTimer.Stop(); await UpdateSpace(); };
-        _runHealth.Click += async (_, _) => await RunHealth();
     }
 
     void DebounceSpace() { _spaceTimer.Stop(); _spaceTimer.Start(); }
@@ -292,38 +280,6 @@ public class WizardForm : Form
         var r = await Task.Run(() => SpaceCheck.Evaluate(dest, picked, keep, pct, _sizes));
         if (gen != _spaceGen || IsDisposed) return;
         _space.Text = r.Text; _space.Role = r.Level; _spaceBlocked = r.Blocked;
-    }
-
-    /// <summary>Shows this week's stored check at once; only runs the slow test (in the background, never blocking Next) when there is none.</summary>
-    void UseCachedOrRun()
-    {
-        var dest = _dest.Text.Trim();
-        if (dest.Length > 0 && DiskCheckCache.TryFresh(_s, dest, out var r, out var when)) ShowHealth(r, dest, when);
-        else _ = RunHealth();
-    }
-
-    void ShowHealth(HealthResult r, string dest, DateTime when)
-    {
-        _health = r; _healthFor = dest;
-        _hTitle.Role = r.Level; _hTitle.Text = (r.Level == Role.Warn ? "Caution - " : r.Level == Role.Bad ? "Problem - " : "") + r.Summary;
-        _hDetail.Text = string.Join("   |   ", r.Details) + $"   |   checked {DiskCheckCache.Ago(when)}, repeated automatically every {Math.Max(1, _s.DiskCheckDays)} days";
-        _override.Visible = r.Level == Role.Bad;
-        _runHealth.Text = "Check again";
-    }
-
-    async Task RunHealth()
-    {
-        var dest = _dest.Text.Trim();
-        if (dest.Length == 0) { _hTitle.Role = Role.Muted; _hTitle.Text = "Choose a destination first"; return; }
-        _runHealth.Enabled = false; _hTitle.Role = Role.Muted; _hTitle.Text = "Checking the disk..."; _hDetail.Text = "Reading drive health and writing a small temporary test file (deleted afterwards).";
-        try
-        {
-            var r = await Task.Run(() => DiskCheckCache.RunAndStore(_s, dest));
-            if (IsDisposed || dest != _dest.Text.Trim()) return;
-            ShowHealth(r, dest, DateTime.Now);
-        }
-        catch (Exception ex) { _hTitle.Role = Role.Warn; _hTitle.Text = "The disk check could not run"; _hDetail.Text = ex.Message; }
-        finally { if (!IsDisposed) _runHealth.Enabled = true; }
     }
 
     // ============================================================ page 3: schedule
@@ -417,7 +373,7 @@ public class WizardForm : Form
         {
             $"VMs:  {string.Join(", ", picked.Select(v => v.Name))}",
             $"Destination:  {_dest.Text.Trim()}   (keep {_keep.Value} cop{(_keep.Value == 1 ? "y" : "ies")} per VM)",
-            $"Disk check:  {(_health == null ? "not run" : _hTitle.Text)}",
+            $"Drive health:  {DriveHealthStore.Summary(_s).Text}",
             _sched.Checked ? $"Recurring job:  {DayName()} at {_start.Text}" + (_win.Checked ? $", only inside the window until {_end.Text}" : "") : "Recurring job:  none (runs only when you start it)",
             $"After the backup:  {(_restart.Checked ? "VMs that were running are turned back on" : "VMs are LEFT OFF")}",
             $"Checksum:  {(_sum.Checked ? (_kind.SelectedIndex == 0 ? "CRC32" : "SHA-256") + " of .vmdk files (adds downtime)" : "off - file count and size only")}",
@@ -498,6 +454,8 @@ public class WizardForm : Form
     {
         if (_busy) return;
         var ids = Ticked().Select(v => v.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _s.Destination = _dest.Text.Trim();
+        if (!DriveHealthStore.Nudge(this, _s)) return;
         if (MessageBox.Show(this, $"This will shut down {ids.Count} VM(s) that are running, copy them, and {(_restart.Checked ? "start them again" : "LEAVE THEM OFF")}. Continue?", Brand.Product, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         if (!Apply(out var msg)) return;
         if (msg.Length > 0) AddReviewLog(msg.Replace('\n', ' '));
@@ -608,6 +566,19 @@ public class ScanDialog : Form
         _s.Save(); DialogResult = DialogResult.OK; Close();
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

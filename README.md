@@ -1,4 +1,4 @@
-# White Coat Foundry - VM Backup Utility
+﻿# White Coat Foundry - VM Backup Utility
 
 Backs up your VMware Workstation 15 **shared VMs** to a local drive with the least downtime possible.
 One portable file: `WCF-VM-Backup.exe` (self-contained .NET 8, no installer). Windows Server 2016 / 2022, x64.
@@ -104,6 +104,8 @@ Open **Background...** (advanced view) or **Tray, start with Windows, watcher, n
 
 Click **Log dump** (wizard page 1, advanced bottom bar, or the tray menu). It creates `WCF-log-dump-<time>.zip` next to the exe with recent logs, the raw answers of several vmrun list commands, VMware services and ports, the datastore folders, your settings (passwords removed) and system info. Send that one file. It only runs list commands; nothing is started or stopped.
 
-## Disk check: weekly, not every time
+## Drive health
 
-The destination disk check (drive health plus a short speed test) is stored. The wizard shows the stored result straight away instead of re-running it; **Check again** forces it. While the tray is running it repeats the check every 7 days (inside the allowed window if one is set) and notifies you of caution/problem results. It also runs on its own when a backup fails, and from the tray menu (**Check backup disk now**). A failed run or an empty VM list also saves a log dump automatically and points you to the zip.
+The **Drive health** card on the home screen (wizard page 1, advanced right column, and the tray menu) opens a separate window listing every attached drive with health, wear, temperature, errors and when it was last checked. Nothing runs by itself: **Scan all drives** reads Windows storage (a few seconds), and **Test speed** on a drive writes and reads back a 192 MB temporary file, only when you click it. RAID and virtual disks usually do not expose health and are shown as Unknown.
+
+Before a manual backup, any drive not checked for 7 days (or never) gets a nudge: check now, skip, or cancel. If the backup drive then reports a problem, you are asked again before the run starts. Unattended runs from the tray only send a notification. A failed run or an empty VM list also saves a log dump automatically.
