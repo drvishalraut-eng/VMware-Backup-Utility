@@ -39,7 +39,7 @@ static class Program
             var sb = new System.Text.StringBuilder();
             void Dump(Control c, int d) { sb.AppendLine(new string(' ', d * 2) + c.GetType().Name + " " + c.Bounds + " vis=" + c.Visible); foreach (Control ch in c.Controls) Dump(ch, d + 1); }
             Dump(f, 0); File.WriteAllText(args[xi + 1] + ".txt", sb.ToString());
-            using var bmp = new Bitmap(f.ClientSize.Width, f.ClientSize.Height);
+            using var bmp = new Bitmap(f.Width, f.Height);
             f.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size)); bmp.Save(args[xi + 1]); return 0;
         }
         var ic = Array.IndexOf(args, "--make-ico");   // build helper: write the app icon (PNG-compressed .ico, 16-256 px)

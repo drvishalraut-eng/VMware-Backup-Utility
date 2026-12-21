@@ -1,7 +1,18 @@
-﻿# White Coat Foundry - VM Backup Utility
+# White Coat Foundry - VM Backup Utility
+
+![License: GPL v3 or later](https://img.shields.io/badge/license-GPL%20v3%20or%20later-orange) ![Made with Claude](https://img.shields.io/badge/made%20with-Claude-blueviolet) ![Built for VMware Workstation 15](https://img.shields.io/badge/built%20for-VMware%20Workstation%2015-blue)
+
+**Made for VMware Workstation 15 (Pro).** Other versions have not been tried.
+
+- Download: [WCF-VM-Backup.exe (v1.0.0)](https://github.com/drvishalraut-eng/VMware-Backup-Utility/releases/download/v1.0.0/WCF-VM-Backup.exe)
+- Repo: https://github.com/drvishalraut-eng/VMware-Backup-Utility
 
 Backs up your VMware Workstation 15 **shared VMs** to a local drive with the least downtime possible.
 One portable file: `WCF-VM-Backup.exe` (self-contained .NET 8, no installer). Windows Server 2016 / 2022, x64.
+
+## Tested on
+
+Developed and tested on a Dell R620 home lab running Windows Server 2016 and VMware Workstation 15 Pro, with 3 production VMs and several project VMs. It is one setup, so try it on a VM you can afford to have offline first.
 
 ## ELI5: how to use it
 
@@ -117,3 +128,9 @@ The built-in engine reads each source file once, writing in 4 MB blocks while th
 ## Order of a run
 
 With more than one VM selected, the run goes in three steps: (1) the VMs that are running are shut down one after another in run order, and each is confirmed down (vmrun says off, its address stops answering ping, its lock folders are gone) before the next is stopped; (2) every VM is copied and verified; (3) the VMs that were running are started again in reverse order. VMs that were already off are never stopped or started. Set `"ShutdownAllFirst": false` in `settings.json` to go back to one VM at a time (stop, copy, start, next).
+
+## License
+
+VM Backup Utility is free software under the **GNU General Public License v3.0 or later**. See [LICENSE](LICENSE).
+It comes with no warranty. The code, documentation and the project website (`docs/index.html`) were generated with
+Claude (Anthropic) and directed and tested by White Coat Foundry. See [about/](about/README.md).

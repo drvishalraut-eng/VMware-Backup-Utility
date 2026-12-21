@@ -24,3 +24,7 @@ tests/state.txt
 !assets/*.png
 
 WCF-log-dump-*.zip
+
+# website screenshots
+!docs/img/*.png
+!about/*.png

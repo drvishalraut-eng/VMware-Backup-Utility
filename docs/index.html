@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VM Backup Utility - White Coat Foundry</title>
+<meta name="description" content="A small portable Windows tool made for VMware Workstation 15 that backs up VMs, shared VMs included, with the least downtime it can manage. Free software under the GNU GPL v3.">
+<link rel="icon" href="img/logo.svg" type="image/svg+xml">
+<style>
+:root{
+  --bg:#05090e;--fg:#f2f6fa;--mute:#93a5b6;--line:rgba(255,255,255,.09);--glass:rgba(255,255,255,.045);--glass2:rgba(255,255,255,.08);
+  --acc:#3de0d6;--acc2:#6b8cff;--acc3:#a57bff;--amber:#f5bd5c;--green:#58dc9b;--shadow:0 40px 100px -30px rgba(0,0,0,.8);
+  --pad:clamp(22px,5.5vw,48px);
+}
+[data-theme=day]{
+  --bg:#f4f8fb;--fg:#0c1822;--mute:#556a7c;--line:rgba(10,40,60,.1);--glass:rgba(255,255,255,.7);--glass2:rgba(255,255,255,.9);
+  --acc:#0b9d97;--acc2:#3d63e0;--acc3:#7a4fd6;--amber:#b87410;--green:#1b8a55;--shadow:0 40px 90px -35px rgba(30,60,90,.35);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:90px}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.7 "Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden;transition:background .4s,color .4s}
+a{color:inherit}
+p{margin:0}
+code{font-family:Consolas,"Cascadia Mono",monospace;font-size:.86em;background:var(--glass2);border:1px solid var(--line);padding:2px 7px;border-radius:7px;overflow-wrap:anywhere}
+.w{width:100%;max-width:1120px;margin:0 auto;padding-left:var(--pad);padding-right:var(--pad)}
+
+.amb{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.amb i{position:absolute;border-radius:50%;filter:blur(90px);opacity:.55;animation:drift 26s ease-in-out infinite alternate}
+.amb .a{width:52vw;height:52vw;left:-14vw;top:-18vw;background:var(--acc)}
+.amb .b{width:46vw;height:46vw;right:-12vw;top:8vh;background:var(--acc2);animation-duration:32s;animation-delay:-9s}
+.amb .c{width:40vw;height:40vw;left:30vw;bottom:-24vw;background:var(--acc3);opacity:.4;animation-duration:29s;animation-delay:-15s}
+[data-theme=day] .amb i{opacity:.28}
+.amb::after{content:"";position:absolute;inset:0;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:64px 64px;-webkit-mask-image:radial-gradient(ellipse at 50% 20%,#000 10%,transparent 70%);mask-image:radial-gradient(ellipse at 50% 20%,#000 10%,transparent 70%)}
+@keyframes drift{from{transform:translate(0,0) scale(1)}to{transform:translate(6vw,5vw) scale(1.18)}}
+
+header{position:fixed;top:14px;left:0;right:0;z-index:20;padding:0 var(--pad);pointer-events:none}
+nav{pointer-events:auto;max-width:880px;margin:0 auto;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 16px;border-radius:99px;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4)}
+nav .b{display:flex;align-items:center;gap:9px;text-decoration:none;font-weight:600;font-size:.92rem;white-space:nowrap}
+nav .b img{width:24px;height:24px}
+nav .r{margin-left:auto;display:flex;align-items:center;gap:4px}
+nav .r a{text-decoration:none;color:var(--mute);font-size:.88rem;padding:7px 12px;border-radius:99px;transition:.2s}
+nav .r a:hover{color:var(--fg);background:var(--glass2)}
+.t{border:1px solid var(--line);background:var(--glass2);color:var(--fg);border-radius:99px;padding:7px 14px;font:inherit;font-size:.82rem;cursor:pointer}
+@media(max-width:640px){nav .r a{display:none}nav .r a.keep{display:inline-block}}
+
+.hero{padding-top:150px;text-align:center}
+.pill{display:inline-flex;align-items:center;gap:9px;padding:7px 16px;border-radius:99px;background:var(--glass);border:1px solid var(--line);font-size:.82rem;color:var(--mute);margin-bottom:30px;max-width:100%}
+.pill b{color:var(--acc);font-weight:600}
+.pill i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 var(--green);animation:pulse 2.4s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 9px transparent}100%{box-shadow:0 0 0 0 transparent}}
+h1{font-size:clamp(2.8rem,9vw,6.4rem);line-height:1;letter-spacing:-.045em;font-weight:700;margin:0 auto 28px;max-width:11em}
+.grad{background:linear-gradient(100deg,var(--acc),var(--acc2) 50%,var(--acc3));-webkit-background-clip:text;background-clip:text;color:transparent;background-size:200% 100%;animation:sheen 8s ease-in-out infinite alternate}
+@keyframes sheen{to{background-position:100% 0}}
+.lead{font-size:clamp(1.05rem,2.2vw,1.3rem);color:var(--mute);max-width:34em;margin:0 auto 38px}
+.btns{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:14px 26px;border-radius:99px;text-decoration:none;font-weight:600;font-size:.98rem;border:1px solid var(--line);background:var(--glass);backdrop-filter:blur(10px);transition:transform .25s}
+.btn:hover{transform:translateY(-2px)}
+.btn.p{background:linear-gradient(100deg,var(--acc),var(--acc2));color:#03141a;border-color:transparent;box-shadow:0 12px 40px -10px var(--acc)}
+.meta{margin:22px auto 0;font-size:.86rem;color:var(--mute);max-width:40em}
+
+.stage{margin-top:70px;perspective:1600px}
+.tilt{transform-origin:50% 0;transform:rotateX(16deg) scale(.92);transition:transform .15s linear;will-change:transform}
+.device{max-width:880px;margin:0 auto;border-radius:20px;padding:10px;background:var(--glass);border:1px solid var(--line);box-shadow:var(--shadow),0 0 120px -20px color-mix(in srgb,var(--acc) 40%,transparent);backdrop-filter:blur(10px)}
+.shots{display:grid;border-radius:12px;overflow:hidden}
+.shots img{grid-area:1/1;width:100%;height:auto;align-self:center;opacity:0;transform:scale(1.02);transition:opacity .8s,transform 1.2s}
+.shots img.on{opacity:1;transform:none}
+[data-theme=night] .d,[data-theme=day] .n{display:none}
+.shots{position:relative}
+.stage2{max-width:960px;margin:0 auto}
+.fx{position:relative;max-width:920px;margin:0 auto;border-radius:28px;padding:18px;overflow:hidden;isolation:isolate;border:1px solid color-mix(in srgb,var(--acc) 30%,var(--line));background:linear-gradient(160deg,color-mix(in srgb,var(--acc2) 14%,var(--bg)),var(--bg));box-shadow:var(--shadow),0 0 140px -30px color-mix(in srgb,var(--acc) 55%,transparent)}
+.floor{position:absolute;left:-20%;right:-20%;bottom:-30px;height:60%;z-index:-1;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:44px 44px;transform:perspective(420px) rotateX(62deg);transform-origin:50% 100%;-webkit-mask-image:linear-gradient(transparent,#000 70%);mask-image:linear-gradient(transparent,#000 70%);animation:floor 3s linear infinite}
+@keyframes floor{to{background-position:0 44px}}
+.orb{position:absolute;z-index:-1;border-radius:50%;filter:blur(50px);opacity:.5;animation:drift 14s ease-in-out infinite alternate}
+.orb.o1{width:260px;height:260px;left:-60px;top:20px;background:var(--acc)}
+.orb.o2{width:240px;height:240px;right:-50px;bottom:10px;background:var(--acc3);animation-delay:-6s}
+.dh{display:flex;gap:6px;position:relative;z-index:2}
+.dh span{flex:1;text-align:center;font-size:.78rem;font-weight:650;padding:8px 4px;border-radius:99px;color:var(--mute);background:var(--glass);border:1px solid var(--line);transition:.35s;white-space:nowrap}
+.dh span.done{color:var(--green)}
+.dh span.on{color:#04161b;background:linear-gradient(100deg,var(--acc),var(--acc2));border-color:transparent;box-shadow:0 0 28px -4px var(--acc);transform:translateY(-2px) scale(1.05)}
+.arena{position:relative;display:grid;grid-template-columns:1.15fr .8fr 1fr;gap:10px;padding:22px 6px 14px;min-height:340px;text-align:left}
+.arena canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+.col{position:relative;z-index:2}
+.cap{font-size:.7rem;letter-spacing:.16em;text-transform:uppercase;color:var(--mute);margin:0 0 12px 4px}
+.vl{display:grid;gap:10px}
+.vr{display:flex;align-items:center;gap:12px;padding:13px 15px;border-radius:16px;font-weight:650;font-size:.98rem;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(8px);transition:opacity .5s,filter .5s,border-color .4s,box-shadow .4s,transform .4s}
+.dot{flex:none;width:11px;height:11px;border-radius:50%;background:var(--mute);transition:.4s}
+.vr[data-st=run] .dot{background:var(--green);box-shadow:0 0 12px var(--green)}
+.vr[data-st=copy] .dot{background:var(--acc);box-shadow:0 0 14px var(--acc);animation:blink .5s infinite alternate}
+@keyframes blink{to{opacity:.35}}
+.vr[data-st=off]{opacity:.5;filter:grayscale(.7)}
+.vr.act{opacity:1;filter:none;border-color:color-mix(in srgb,var(--acc) 75%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 14%,transparent),0 0 34px -6px var(--acc);transform:translateX(6px)}
+.vr .sp{margin-left:auto}
+.sp{font-size:.72rem;font-weight:700;padding:4px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mute);white-space:nowrap;transition:.3s}
+.sp.amber{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 55%,transparent)}
+.sp.teal{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 55%,transparent)}
+.sp.green{color:var(--green);border-color:color-mix(in srgb,var(--green) 55%,transparent)}
+.disk{position:relative;height:292px;border-radius:22px;border:1px solid color-mix(in srgb,var(--acc) 40%,var(--line));background:var(--glass);overflow:hidden;box-shadow:inset 0 0 40px -10px color-mix(in srgb,var(--acc) 40%,transparent)}
+.lvl{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 75%,transparent),color-mix(in srgb,var(--acc2) 70%,transparent));box-shadow:0 -6px 28px var(--acc);transition:height .25s linear}
+.lvl::before{content:"";position:absolute;left:0;right:0;top:-3px;height:6px;background:rgba(255,255,255,.55);filter:blur(3px)}
+.dp{position:absolute;left:0;right:0;top:16px;text-align:center;font-size:2.6rem;font-weight:800;letter-spacing:-.04em;text-shadow:0 0 24px var(--bg)}
+.fls{position:absolute;left:12px;right:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:6px}
+.fls span{font-size:.72rem;font-weight:700;padding:4px 10px;border-radius:99px;background:rgba(0,0,0,.35);color:#fff;border:1px solid rgba(255,255,255,.25);animation:rise .4s}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.hud{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:10px;position:relative;z-index:2}
+.hud div{padding:12px 16px;border-radius:16px;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(8px);text-align:left;min-width:0}
+.hud small{display:block;font-size:.68rem;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+.hud b{display:block;font-size:1.15rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hud b.mono{font-family:Consolas,monospace;font-size:.95rem;color:var(--acc);padding-top:3px}
+.badge{position:absolute;right:16px;top:-1px;font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);padding:3px 12px;border-radius:0 0 10px 10px;background:var(--glass2);border:1px solid var(--line);border-top:0;z-index:3}
+@media(max-width:700px){.arena{grid-template-columns:1.5fr .35fr 1fr;min-height:320px}.vr{padding:10px;font-size:.88rem;gap:8px}.vr .sp{display:none}.dh span{font-size:.66rem;padding:7px 2px}.dp{font-size:2rem}.hud b{font-size:.95rem}.badge{display:none}}.tabs{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:28px auto 0;max-width:760px}
+.tabs button{border:1px solid var(--line);background:var(--glass);color:var(--mute);border-radius:99px;padding:8px 16px;font:inherit;font-size:.84rem;cursor:pointer;transition:.25s;position:relative;overflow:hidden}
+.tabs button:hover{color:var(--fg)}
+.tabs button.on{color:var(--fg);border-color:color-mix(in srgb,var(--acc) 60%,transparent);background:var(--glass2)}
+.tabs button.on::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));transform-origin:0 50%;animation:prog var(--dur,4.5s) linear forwards}
+@keyframes prog{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:90px}
+.fact{padding:28px;border-radius:22px;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(12px);text-align:left}
+.fact b{display:block;font-size:clamp(1.3rem,2.6vw,1.8rem);letter-spacing:-.02em;line-height:1.2;margin-bottom:8px}
+.fact span{color:var(--mute);font-size:.94rem;display:block}
+@media(max-width:760px){.facts{grid-template-columns:1fr}}
+
+section{padding-top:clamp(90px,14vw,150px)}
+.k{color:var(--acc);font-size:.8rem;letter-spacing:.16em;text-transform:uppercase;font-weight:600;margin-bottom:16px}
+h2{font-size:clamp(2rem,5.4vw,3.6rem);line-height:1.06;letter-spacing:-.035em;font-weight:700;margin:0 0 20px;max-width:14em}
+.sub{color:var(--mute);font-size:1.08rem;max-width:36em;margin-bottom:46px}
+
+.run{height:230vh;position:relative}
+.run .pin{position:sticky;top:0;min-height:100vh;display:flex;align-items:center;padding:100px 0 40px}
+.card{width:100%;padding:clamp(22px,4vw,40px);border-radius:28px;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(16px);box-shadow:var(--shadow)}
+.ph{display:grid;grid-template-columns:150px 1fr;gap:18px;align-items:center;margin:14px 0}
+.ph>span{font-size:.92rem;color:var(--mute)}
+.tr{position:relative;height:38px;background:var(--glass2);border-radius:99px;overflow:hidden;border:1px solid var(--line)}
+.sg{position:absolute;top:0;bottom:0;border-radius:99px;width:0;display:flex;align-items:center;padding:0 14px;font-size:.78rem;font-weight:650;color:#04161b;white-space:nowrap;overflow:hidden}
+.sg.s{background:linear-gradient(90deg,#f5bd5c,#f08a5d)}.sg.c{background:linear-gradient(90deg,var(--acc),var(--acc2))}.sg.u{background:linear-gradient(90deg,#58dc9b,#3de0d6)}
+.say{margin-top:30px;padding-top:24px;border-top:1px solid var(--line);font-size:1.1rem;min-height:3.4em;display:flex;gap:12px;align-items:flex-start}
+.say i{flex:none;margin-top:.55em;width:9px;height:9px;border-radius:50%;background:var(--acc);box-shadow:0 0 14px var(--acc)}
+.fine{color:var(--mute);font-size:.93rem;margin-top:20px;max-width:46em}
+@media(max-width:640px){.ph{grid-template-columns:1fr;gap:8px}}
+
+.list{border:1px solid var(--line);border-radius:26px;background:var(--glass);backdrop-filter:blur(14px);overflow:hidden;box-shadow:var(--shadow)}
+.thead{display:flex;justify-content:space-between;gap:16px;padding:14px 28px;font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line);background:var(--glass2)}
+details{position:relative;border-bottom:1px solid var(--line);transition:background .3s;--mx:50%;--my:0%}
+details:last-child{border-bottom:0}
+details::before{content:"";position:absolute;inset:0;background:radial-gradient(420px circle at var(--mx) var(--my),color-mix(in srgb,var(--acc) 14%,transparent),transparent 60%);opacity:0;transition:opacity .35s;pointer-events:none}
+details:hover::before,details[open]::before{opacity:1}
+details[open]{background:var(--glass2)}
+summary{position:relative;list-style:none;cursor:pointer;display:grid;grid-template-columns:auto 1fr auto;gap:20px;align-items:center;padding:18px 28px}
+summary::-webkit-details-marker{display:none}
+.ic{width:46px;height:46px;border-radius:15px;display:grid;place-items:center;background:linear-gradient(140deg,var(--acc),var(--acc2));box-shadow:0 10px 24px -10px var(--acc);transition:transform .35s cubic-bezier(.3,1.6,.5,1)}
+details:hover .ic{transform:rotate(-9deg) scale(1.1)}
+.ic svg{width:23px;height:23px;stroke:#04161b;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.tt{display:block;font-size:1.12rem;font-weight:650;letter-spacing:-.01em;line-height:1.25}
+.tz{display:block;color:var(--mute);font-size:.92rem;margin-top:2px;line-height:1.45}
+.pm{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:var(--glass2);position:relative;transition:transform .4s,background .3s}
+.pm::before,.pm::after{content:"";position:absolute;left:50%;top:50%;width:12px;height:2px;border-radius:2px;background:var(--fg);transform:translate(-50%,-50%)}
+.pm::after{transition:transform .4s;transform:translate(-50%,-50%) rotate(90deg)}
+details[open] .pm{transform:rotate(180deg);background:linear-gradient(140deg,var(--acc),var(--acc2))}
+details[open] .pm::before,details[open] .pm::after{background:#04161b}
+details[open] .pm::after{transform:translate(-50%,-50%) rotate(0)}
+.dt{position:relative;margin:0 28px;padding:6px 0 28px 66px;color:var(--mute);max-width:56em;animation:rise .45s cubic-bezier(.2,.7,.2,1)}
+@keyframes rise{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+.dt p{margin-bottom:.9em}.dt p:last-child{margin-bottom:0}
+.dt ul{margin:0 0 .9em;padding-left:1.2em}.dt li{margin:.35em 0}
+.dt b{color:var(--fg);font-weight:600}
+.warn{padding:14px 18px;border-radius:14px;border:1px solid color-mix(in srgb,var(--amber) 45%,transparent);background:color-mix(in srgb,var(--amber) 9%,transparent);color:var(--fg);margin-bottom:1.1em}
+@media(max-width:560px){summary{padding:16px 18px;gap:14px}.ic{width:40px;height:40px;border-radius:13px}.tt{font-size:1.02rem}.tz{font-size:.86rem}.dt{margin:0 18px;padding:4px 0 22px}.pm{width:30px;height:30px}.thead span:last-child{display:none}}
+
+.steps{position:relative;margin:0;padding:0;list-style:none;display:grid;gap:18px}
+.steps::before{content:"";position:absolute;left:27px;top:28px;bottom:28px;width:3px;border-radius:3px;background:var(--line)}
+.steps::after{content:"";position:absolute;left:27px;top:28px;width:3px;border-radius:3px;height:var(--fy,0px);background:linear-gradient(180deg,var(--acc),var(--acc2),var(--acc3));box-shadow:0 0 16px var(--acc)}
+.steps li{position:relative;display:grid;grid-template-columns:56px 1fr;gap:20px;align-items:center;--p:1;opacity:calc(.3 + var(--p) * .7);transform:translateX(calc((1 - var(--p)) * 24px))}
+.js .steps li{--p:0}
+.nd{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--bg);border:2px solid var(--line);position:relative;z-index:1;transition:all .5s cubic-bezier(.3,1.5,.5,1)}
+.nd svg{width:24px;height:24px;stroke:var(--mute);fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;transition:stroke .4s}
+.steps li.lit .nd{background:linear-gradient(140deg,var(--acc),var(--acc2));border-color:transparent;box-shadow:0 0 0 7px color-mix(in srgb,var(--acc) 16%,transparent),0 0 34px color-mix(in srgb,var(--acc) 55%,transparent);transform:scale(1.08)}
+.steps li.lit .nd svg{stroke:#04161b}
+.st{display:block;padding:18px 22px;border-radius:20px;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(12px);color:var(--mute);font-size:.98rem;line-height:1.55;transition:border-color .4s}
+.steps li.lit .st{border-color:color-mix(in srgb,var(--acc) 35%,var(--line))}
+.st b{display:block;color:var(--fg);font-size:1.15rem;letter-spacing:-.01em}
+.tag{display:table;margin-top:10px;padding:5px 13px;border-radius:99px;border:1px solid var(--line);background:var(--glass2);font-size:.76rem;font-style:normal;color:var(--fg)}
+@media(max-width:560px){.steps li{grid-template-columns:44px 1fr;gap:14px}.nd{width:44px;height:44px}.nd svg{width:20px;height:20px}.steps::before,.steps::after{left:21px}.st{padding:14px 16px}}.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.two .card{padding:clamp(24px,3.5vw,36px)}
+.two h3{font-size:1.4rem;letter-spacing:-.02em;margin:0 0 12px;line-height:1.25}
+.two p{color:var(--mute);font-size:.98rem}
+@media(max-width:760px){.two{grid-template-columns:1fr}}
+
+.badges{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}
+.bdg{display:inline-flex;align-items:stretch;border-radius:9px;overflow:hidden;border:1px solid var(--line);font-size:.8rem;line-height:1;text-decoration:none}
+.bdg b{padding:8px 11px;background:var(--glass2);color:var(--mute);font-weight:500}
+.bdg span{padding:8px 11px;background:linear-gradient(100deg,var(--acc),var(--acc2));color:#04161b;font-weight:700}
+.bdg.g span{background:linear-gradient(100deg,#f5bd5c,#f08a5d)}
+.bdg.v span{background:linear-gradient(100deg,var(--acc2),var(--acc3));color:#fff}
+.get{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+
+footer{margin-top:clamp(90px,14vw,150px);border-top:1px solid var(--line);padding:44px 0 70px;color:var(--mute);font-size:.9rem}
+footer .w{display:grid;gap:14px}
+footer p{max-width:50em}
+footer .ai{padding:16px 20px;border-radius:16px;border:1px dashed var(--line);color:var(--fg)}
+
+.rv{opacity:0;transform:translateY(26px);transition:opacity .8s cubic-bezier(.2,.7,.2,1),transform .8s cubic-bezier(.2,.7,.2,1)}
+.rv.in{opacity:1;transform:none}
+</style>
+</head>
+<body>
+<div class="amb"><i class="a"></i><i class="b"></i><i class="c"></i></div>
+
+<header><nav>
+  <a class="b" href="#top"><img src="img/logo.svg" alt="">VM Backup Utility</a>
+  <div class="r"><a href="#features">Features</a><a href="#start">Start</a><a href="#license" class="keep">License</a><button class="t" id="tog" type="button">Day</button></div>
+</nav></header>
+
+<main id="top">
+<div class="w hero">
+  <div class="pill"><i></i><span><b>Made for VMware Workstation 15</b> &nbsp;·&nbsp; free and open source</span></div>
+  <h1>Back up your VMs. <span class="grad">Quietly.</span></h1>
+  <p class="lead">One small Windows program built for VMware Workstation 15 Pro. It shuts your VMs down one at a time through VMware Tools, copies them to another drive, checks the copies and turns the VMs back on.</p>
+  <div class="btns">
+    <a class="btn p" href="https://github.com/drvishalraut-eng/VMware-Backup-Utility/releases/download/v1.0.0/WCF-VM-Backup.exe">Download the .exe</a>
+    <a class="btn" href="https://github.com/drvishalraut-eng/VMware-Backup-Utility">View the repo</a>
+  </div>
+  <p class="meta">Windows Server 2016 / 2022 &nbsp;·&nbsp; one file, no installer &nbsp;·&nbsp; GNU GPL v3<br>Made for Workstation 15. Other versions have not been tried.</p>
+
+  <div class="stage"><div class="tilt" id="tilt"><div class="fx" id="demo">
+      <div class="floor"></div><i class="orb o1"></i><i class="orb o2"></i>
+      <div class="dh" id="dh"><span>Pick</span><span>Shut down</span><span>Copy</span><span>Verify</span><span>Restart</span></div>
+      <div class="arena" id="arena">
+        <canvas id="cv"></canvas>
+        <div class="col"><div class="cap">Your server</div><div class="vl" id="vl"></div></div>
+        <div class="lane"></div>
+        <div class="col"><div class="cap">Backup drive</div><div class="disk"><div class="lvl" id="lvl"></div><div class="dp" id="dp">0%</div><div class="fls" id="fls"></div></div></div>
+      </div>
+      <div class="hud"><div><small>Speed</small><b id="hs">0 MB/s</b></div><div><small>Checksum</small><b class="mono" id="hh">waiting</b></div><div><small>Now</small><b id="hst">Ready</b></div></div>
+      <div class="badge">animated illustration, not a screenshot</div>
+    </div></div></div>
+  <div class="facts">
+    <div class="fact"><b>Never deletes your source</b><span>Only old backup copies are pruned, and only after a new one verifies.</span></div>
+    <div class="fact"><b>Always tries to restart</b><span>VMs that were running are started again, even after an error.</span></div>
+    <div class="fact"><b>Dry run first</b><span>See the exact plan, in order, before anything is touched.</span></div>
+  </div>
+</div>
+
+<div class="run" id="run">
+  <div class="pin"><div class="w">
+    <p class="k">How a run works</p>
+    <h2>Stop. Copy. Start again.</h2>
+    <div class="card">
+      <div class="ph"><span>1 &nbsp;Shut down</span><div class="tr" id="t-s"></div></div>
+      <div class="ph"><span>2 &nbsp;Copy and check</span><div class="tr" id="t-c"></div></div>
+      <div class="ph"><span>3 &nbsp;Start again</span><div class="tr" id="t-u"></div></div>
+      <div class="say"><i></i><span id="say"></span></div>
+    </div>
+    <p class="fine">Scroll to play it. Sample run with three VMs. Each VM is confirmed down (vmrun, ping and lock files must agree) before the next is touched, so VMs that depend on each other are copied as a matching set. The cost is that all of them are off for the whole backup. <code>"ShutdownAllFirst": false</code> goes back to one at a time. A VM that is already off is left off.</p>
+  </div></div>
+</div>
+
+<section class="w rv" id="screens">
+  <p class="k">The real app</p>
+  <h2>Every screen.</h2>
+  <div class="stage2"><div class="device"><div class="shots" id="shots"></div></div></div>
+  <div class="tabs" id="tabs"></div>
+</section>
+<section class="w rv" id="start">
+  <p class="k">Getting started</p>
+  <h2>Five steps, then leave it alone.</h2>
+  <p class="sub">The README has the long version.</p>
+  <ol class="steps">
+    <li><i class="nd"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg></i><span class="st"><b>Copy the exe</b>Put it in a folder on the server.<em class="tag">easy</em></span></li>
+    <li><i class="nd"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></i><span class="st"><b>Check VMware Tools</b>Each guest needs VMware Tools running to shut down cleanly.<em class="tag">don't skip</em></span></li>
+    <li><i class="nd"><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg></i><span class="st"><b>Run as administrator</b>Pick a backup destination on a different drive.<em class="tag">easy</em></span></li>
+    <li><i class="nd"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></i><span class="st"><b>Tick VMs and do a dry run</b>Read the plan. Try one small VM first.<em class="tag">take your time</em></span></li>
+    <li><i class="nd"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i><span class="st"><b>Schedule it</b>Once you trust it, let Task Scheduler do the rest.<em class="tag">when ready</em></span></li>
+  </ol>
+  <div class="get">
+    <a class="btn p" href="https://github.com/drvishalraut-eng/VMware-Backup-Utility/releases/download/v1.0.0/WCF-VM-Backup.exe">Download WCF-VM-Backup.exe</a>
+    <a class="btn" href="https://github.com/drvishalraut-eng/VMware-Backup-Utility">Repo on GitHub</a>
+  </div>
+</section>
+
+<section class="w rv" id="features">
+  <p class="k">Features</p>
+  <h2>Everything it does, nothing it shouldn't.</h2>
+  <p class="sub">Open whatever you are curious about.</p>
+  <div class="list">
+    <div class="thead"><span>Feature</span><span>Tap a row to read more</span></div>
+    <details><summary><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg></span><span><span class="tt">Ordered shutdown</span><span class="tz">One VM at a time, each one confirmed down before the next.</span></span><span class="pm"></span></summary><div class="dt"><div class="warn"><b>VMware Tools must be installed and running inside each guest.</b> A soft stop is a request to the guest through VMware Tools. Without it the VM will not shut down by itself, so the app refuses it and leaves it alone, unless you turned on hard power-off (off by default).</div><p>Each running VM gets a soft stop, then the app waits for vmrun, the guest's ping and the lock folders to agree it is down before moving to the next. After the copies, VMs start again in reverse order, even if something failed or you cancelled.</p><ul><li>VMs that were off when you started are never stopped or started.</li><li>A VM that will not shut down is skipped.</li></ul></div></details>
+    <details><summary><span class="ic"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span><span><span class="tt">Fast copy</span><span class="tz">Hashing happens while the data is copied.</span></span><span class="pm"></span></summary><div class="dt"><p>A purpose-written engine: 4 MB blocks, reading and writing at the same time, big disk files one at a time and small files several at once. With checksums on, the hash is calculated as the data is read, so the source is not read a second time. The robocopy path is still available with <code>"CopyEngine": "robocopy"</code>.</p><p>Real speed depends on your disks. The progress window shows time per phase.</p></div></details>
+    <details><summary><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></span><span><span class="tt">Verification</span><span class="tz">File count, size and an optional checksum.</span></span><span class="pm"></span></summary><div class="dt"><p>File count and size are compared after every copy. Optionally the <code>.vmdk</code> files are checked with CRC32 or SHA-256. A backup only counts once it has verified.</p></div></details>
+    <details><summary><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z"/><path d="m3 13 9 5 9-5"/><path d="m3 17.5 9 5 9-5" opacity=".6"/></svg></span><span><span class="tt">Retention and free space</span><span class="tz">Keeps the last N, prunes only after a new one verifies.</span></span><span class="pm"></span></summary><div class="dt"><p>Backups go to <code>destination\VMname\yyyyMMdd-HHmm\</code>. The last 3 are kept by default, and older ones are deleted only after a new one verifies. The app checks free space first and skips a VM that does not fit.</p></div></details>
+    <details><summary><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 7h11"/><path d="M4 12h11"/><path d="M4 17h6"/><path d="m16.5 16.5 2 2 3.5-4.5"/></svg></span><span><span class="tt">Knows which VMs matter</span><span class="tz">New, protected or ignored, so lab VMs stay out of the way.</span></span><span class="pm"></span></summary><div class="dt"><p>A VM it has not seen before gets one safety backup, then waits for your decision: protected, or ignored. VMs come from VMware, with an optional disk scan for ones it does not list.</p></div></details>
+    <details><summary><span class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg></span><span><span class="tt">Shared VMs on Workstation 15</span><span class="tz">Works around the vmrun mode that says "not supported".</span></span><span class="pm"></span></summary><div class="dt"><p>On some Workstation 15 servers the shared mode of <code>vmrun</code> answers "operation not supported". The app reads the sharing service's inventory files and controls those VMs by file path in local mode instead. It was worked out on one Workstation 15.0.0 Pro server on Windows Server 2016, so yours may differ.</p></div></details>
+    <details><summary><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><span><span class="tt">VM status check</span><span class="tz">Is it really running? Look from several sides.</span></span><span class="pm"></span></summary><div class="dt"><p>One window that looks at each VM from several sides without starting or stopping anything: the vmrun list, VMware Tools, lock files, the <code>vmware-vmx.exe</code> process and guest ping. If it is wrong, mark the real status and save a report. Lock files are never deleted automatically.</p></div></details>
+    <details><summary><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 14h18"/><path d="M5 14 7 6h10l2 8v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M16 17h.01"/></svg></span><span><span class="tt">Drive health</span><span class="tz">Checked when you ask, nudged after 7 days.</span></span><span class="pm"></span></summary><div class="dt"><p>A window listing every attached drive with its health and a per-drive speed test. Checks only run when you start them. A drive not checked for 7 days triggers a prompt before a manual backup, and a bad backup target asks before continuing.</p></div></details>
+    <details><summary><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span><span class="tt">Schedule, tray and logs</span><span class="tz">Task Scheduler entry, tray icon, plain-text logs.</span></span><span class="pm"></span></summary><div class="dt"><p>Create a Task Scheduler entry from the app, start with Windows and sit in the tray. Every run writes a plain-text log, and <b>Log dump</b> zips logs, settings (passwords removed) and VM status for troubleshooting. Email alerts exist and are off by default.</p></div></details>
+    <details><summary><span class="ic"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span><span><span class="tt">What it will not do</span><span class="tz">The safety rules, in one place.</span></span><span class="pm"></span></summary><div class="dt"><ul><li>Delete source files.</li><li>Copy a VM that did not shut down cleanly.</li><li>Leave a VM off if it can start it again.</li><li>Use a hard power-off or send email unless you turn those on.</li></ul></div></details>
+  </div>
+</section>
+
+<section class="w rv" id="tested">
+  <div class="two">
+    <div class="card"><p class="k">Made for</p><h3>VMware Workstation 15 Pro</h3><p>Built around how Workstation 15 behaves, including its shared VMs. Developed and tested on a Dell R620 home lab running Windows Server 2016, with 3 production VMs and several project VMs. Other Workstation versions have not been tried, so test on a VM you can afford to have offline first.</p></div>
+    <div class="card"><p class="k">Needs</p><h3>VMware Tools in every guest</h3><p>Graceful shutdown is a request through VMware Tools. Check that each VM shows Tools as running before you rely on it being backed up.</p></div>
+  </div>
+</section>
+
+<section class="w rv" id="license">
+  <div class="card">
+    <p class="k">Free software</p>
+    <h2 style="font-size:clamp(1.8rem,4vw,2.6rem)">Yours to read, change and share.</h2>
+    <p style="color:var(--mute);max-width:40em">Released under the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License v3</a> or later. No warranty. The full text is in <code>LICENSE</code> in the repo.</p>
+    <div class="badges"><a class="bdg g" href="https://www.gnu.org/licenses/gpl-3.0.html"><b>license</b><span>GPL v3 or later</span></a><a class="bdg" href="https://github.com/tabler/tabler-icons"><b>icons</b><span>Tabler · MIT</span></a><span class="bdg v"><b>made with</b><span>Claude</span></span><span class="bdg"><b>built for</b><span>VMware Workstation 15</span></span></div>
+  </div>
+</section>
+</main>
+
+<footer><div class="w">
+  <p class="ai"><b>Made with Claude.</b> The code, this website and the documentation were generated by Claude, an AI model from Anthropic, and directed and tested by White Coat Foundry. Read the code before you trust it with anything important.</p>
+  <p>Screenshots are from the program running with sample data. The run animation is drawn for this page. Icon from <a href="https://github.com/tabler/tabler-icons">Tabler Icons</a> (MIT).</p>
+</div></footer>
+
+<script>
+(function(){
+  var root=document.documentElement;root.classList.add('js');var tog=document.getElementById('tog'),s=null;
+  try{s=localStorage.getItem('wcf-theme')}catch(e){}
+  if(!s&&matchMedia('(prefers-color-scheme: light)').matches)s='day';
+  function set(t){root.setAttribute('data-theme',t);tog.textContent=t==='night'?'Day':'Night';try{localStorage.setItem('wcf-theme',t)}catch(e){}}
+  set(s||'night');tog.onclick=function(){set(root.getAttribute('data-theme')==='night'?'day':'night')};
+  var rm=false; /* animations are the content here; Windows over RDP reports reduced motion by default */
+  var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.08});
+  document.querySelectorAll('.rv').forEach(function(el){io.observe(el)});
+
+  var slides=[['transfer','Transfer'],['wiz0','Pick VMs'],['wiz1','Destination'],['wiz3','Options'],['wiz4','Review'],['adv','Advanced view'],['drv','Drive health']];
+  var shots=document.getElementById('shots'),tabs=document.getElementById('tabs'),imgs=[],btns=[],cur=0,timer,DUR=4500;
+  slides.forEach(function(sl,i){
+    ['night','day'].forEach(function(th){var im=new Image();im.src='img/'+sl[0]+'-'+th+'.png';im.alt=sl[1]+' screen of VM Backup Utility';im.className=th==='night'?'n':'d';im.dataset.i=i;shots.appendChild(im);imgs.push(im)});
+    var b=document.createElement('button');b.type='button';b.textContent=sl[1];b.onclick=function(){show(i);reset()};tabs.appendChild(b);btns.push(b)});
+  function show(i){cur=i;imgs.forEach(function(im){im.classList.toggle('on',+im.dataset.i===i)});
+    btns.forEach(function(b,k){b.classList.remove('on');if(k===i){void b.offsetWidth;b.classList.add('on')}})}
+  function reset(){clearInterval(timer);tabs.style.setProperty('--dur',DUR+'ms');if(!rm)timer=setInterval(function(){show((cur+1)%slides.length)},DUR)}
+  show(0);reset();
+
+  var tilt=document.getElementById('tilt');
+  var names=['web01','db02','files03'];
+  var plan={s:[[0,.08],[.08,.16],[.16,.24]],c:[[.26,.4],[.4,.68],[.68,.86]],u:[[.88,.92],[.92,.96],[.96,1]]};
+  var segs=[];
+  ['s','c','u'].forEach(function(k){var tr=document.getElementById('t-'+k);
+    plan[k].forEach(function(p,i){var el=document.createElement('div');el.className='sg '+k;el.style.left=p[0]*100+'%';el.dataset.l=(k==='u'?names[2-i]:names[i]);tr.appendChild(el);segs.push({el:el,p:p})})});
+  var ev=[[0,'Stopping web01. Waiting for vmrun, ping and locks to agree.'],[.08,'web01 is down. Stopping db02.'],[.16,'db02 is down. Stopping files03.'],[.24,'All three are off. Copying.'],[.4,'web01 copied and verified.'],[.68,'db02 copied and verified.'],[.86,'All verified. Starting VMs again, last stopped first.'],[.97,'Done. Old copies pruned.']];
+  var say=document.getElementById('say'),run=document.getElementById('run');
+  function paint(f){
+    segs.forEach(function(g){var w=Math.max(0,Math.min(1,(f-g.p[0])/(g.p[1]-g.p[0])));g.el.style.width=((g.p[1]-g.p[0])*100*w)+'%';g.el.textContent=(w>.5&&(g.p[1]-g.p[0])>.07)?g.el.dataset.l:''});
+    var m='';ev.forEach(function(e){if(f>=e[0])m=e[1]});say.textContent=m}
+  function onScroll(){
+    if(rm){paint(1);return}
+    var y=Math.min(Math.max(scrollY/Math.max(innerHeight*.7,1),0),1);
+    tilt.style.transform='rotateX('+(16*(1-y)).toFixed(2)+'deg) scale('+(.92+.08*y).toFixed(3)+')';
+    var r=run.getBoundingClientRect(),total=run.offsetHeight-innerHeight;
+    paint(Math.min(Math.max((-r.top)/Math.max(total*.85,1),0),1))}
+  document.querySelectorAll('details').forEach(function(d){d.addEventListener('pointermove',function(e){var r=d.getBoundingClientRect();d.style.setProperty('--mx',(e.clientX-r.left)+'px');d.style.setProperty('--my',(e.clientY-r.top)+'px')});d.addEventListener('toggle',function(){if(d.open)document.querySelectorAll('details[open]').forEach(function(o){if(o!==d)o.open=false})})});
+  var stepEls=[].slice.call(document.querySelectorAll('.steps li')),olEl=document.querySelector('.steps');
+  function steps(){
+    var vh=innerHeight,or=olEl.getBoundingClientRect(),line=vh*.62,maxFy=Math.max(or.height-56,0);
+    olEl.style.setProperty('--fy',Math.min(Math.max(line-or.top-28,0),maxFy)+'px');
+    stepEls.forEach(function(l){var r=l.getBoundingClientRect(),c=r.top+r.height/2;
+      l.style.setProperty('--p',Math.min(Math.max((vh*.95-r.top)/(vh*.25),0),1).toFixed(3));l.classList.toggle('lit',c<line)});
+    if(innerHeight+scrollY>=document.documentElement.scrollHeight-6){olEl.style.setProperty('--fy',maxFy+'px');stepEls.forEach(function(l){l.style.setProperty('--p',1);l.classList.add('lit')})}}
+  addEventListener('scroll',steps,{passive:true});addEventListener('resize',steps);steps();  addEventListener('scroll',onScroll,{passive:true});addEventListener('resize',onScroll);onScroll();
+  /* hero demo: stylised, scripted, not a real screen */
+  var VMS=[['web01','10.0.0.11'],['db02','10.0.0.12'],['files03','10.0.0.13'],['mail04','10.0.0.14']];
+  var HASH=['9f3ac81be27d04c6','41d0be7753a9f2e8','c7e2a95b10d63f84','2b8f6d0ae914c5a7'];
+  var vl=document.getElementById('vl'),dh=[].slice.call(document.querySelectorAll('#dh span')),arena=document.getElementById('arena'),cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+  var rowsD=VMS.map(function(v){var r=document.createElement('div');r.className='vr';r.dataset.st='run';r.innerHTML='<i class="dot"></i><span>'+v[0]+'</span><span class="sp"></span>';vl.appendChild(r);return{r:r,sp:r.querySelector('.sp')}});
+  var lvl=document.getElementById('lvl'),dp=document.getElementById('dp'),fls=document.getElementById('fls'),hs=document.getElementById('hs'),hh=document.getElementById('hh'),hst=document.getElementById('hst');
+  function setR(k,txt,cls,act,st){var o=rowsD[k];if(o.sp.textContent!==txt)o.sp.textContent=txt;var c='sp '+cls;if(o.sp.className!==c)o.sp.className=c;o.r.classList.toggle('act',!!act);if(o.r.dataset.st!==st)o.r.dataset.st=st}
+  function spd2(x){return 172+36*Math.sin(x*.9)+16*Math.sin(x*2.3+1)+8*Math.sin(x*5.1)}
+  var DUR=[3600,5600,6400,4200,4200],TOT=DUR.reduce(function(a,b){return a+b},0),d0=performance.now(),flsC='';
+  var W=0,H=0,dpr=1,P=[],R=[],lastT=0,emit=0;
+  function size(){dpr=Math.min(devicePixelRatio||1,2);W=arena.clientWidth;H=arena.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+  size();addEventListener('resize',size);
+  function pos(k){var a=arena.getBoundingClientRect(),r=rowsD[k].r.getBoundingClientRect();return{x:r.right-a.left,y:r.top-a.top+r.height/2,l:r.left-a.left}}
+  function dsk(){var a=arena.getBoundingClientRect(),r=document.querySelector('.disk').getBoundingClientRect();return{x:r.left-a.left,y:r.top-a.top+r.height/2,t:r.top-a.top,b:r.bottom-a.top,r:r.right-a.left}}
+  function ring(x,y,c){R.push({x:x,y:y,t:0,c:c})}
+  function scramble(n,res){var s='',hx='0123456789abcdef';for(var i=0;i<16;i++)s+=i<n?res[i]:hx[Math.floor(Math.random()*16)];return s}
+  var cc=function(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()};
+  var colA=cc('--acc'),colB=cc('--acc2'),colG=cc('--green'),colAm=cc('--amber');
+  new MutationObserver(function(){colA=cc('--acc');colB=cc('--acc2');colG=cc('--green');colAm=cc('--amber')}).observe(document.documentElement,{attributes:true});
+  var lastRing=-1,lastScene=-1;
+  function demo(now){
+    var dt=Math.min((now-lastT)/1000,.05);lastT=now;
+    var t=(now-d0)%(TOT+1500),s=0,p=0,acc=0,k;
+    if(t>=TOT){s=4;p=1}else{for(k=0;k<5;k++){if(t<acc+DUR[k]){s=k;p=(t-acc)/DUR[k];break}acc+=DUR[k]}}
+    dh.forEach(function(c,i){c.className=i<s?'done':i===s?'on':''});
+    var q=Math.min(p*4,3.999),i=Math.floor(q),l=q-i,x=now/1000,D=dsk(),sp=0;
+    var flN=[];
+    if(s===0){VMS.forEach(function(v,k){setR(k,p*4.2>k+.2?'ticked':'','teal',p*4.2>k+.2&&p*4.2<k+1.1,'run')});hst.textContent='Choosing VMs';lvl.style.height='0%';dp.textContent='0%';hh.textContent='waiting';hs.textContent='0 MB/s'}
+    else if(s===1){
+      VMS.forEach(function(v,k){if(k<i)setR(k,'off','',false,'off');else if(k===i){setR(k,l<.35?'stopping':l<.7?'pinging':'off',l<.7?'amber':'',true,l<.7?'run':'off');var key=i*10+(l<.35?0:l<.7?1:2);if(key!==lastRing){lastRing=key;var o=pos(k);ring(o.x-20,o.y,l<.7?colAm:colG)}}else setR(k,'running','green',false,'run')});
+      hst.textContent='Stopping '+VMS[i][0];lvl.style.height='0%';dp.textContent='0%'}
+    else if(s===2){
+      sp=spd2(x);VMS.forEach(function(v,k){if(k<i){setR(k,'copied ✓','green',false,'off');flN.push(v[0])}else if(k===i)setR(k,'copying '+Math.round(l*100)+'%','teal',true,'copy');else setR(k,'off','',false,'off')});
+      lvl.style.height=(p*100)+'%';dp.textContent=Math.round(p*100)+'%';hst.textContent='Copying '+VMS[i][0];hs.textContent=Math.round(sp)+' MB/s';
+      emit+=dt*sp/3;var o2=pos(i);while(emit>=1){emit-=1;P.push({x:o2.x,y:o2.y+(Math.random()-.5)*14,tx:D.x+14,ty:D.y+(Math.random()-.5)*D.b*.0+(Math.random()-.5)*90,u:0,sp:.55+Math.random()*.5,j:Math.random()*6.28})}}
+    else if(s===3){
+      VMS.forEach(function(v,k){var done=k<i||(k===i&&l>=.6);if(done)flN.push(v[0]);if(k<i)setR(k,'✓ match','green',false,'off');else if(k===i)setR(k,l>=.6?'✓ match':'hashing',l>=.6?'green':'amber',true,'off');else setR(k,'copied','',false,'off')});
+      lvl.style.height='100%';dp.textContent='100%';hst.textContent='Verifying '+VMS[i][0];hs.textContent='—';
+      hh.textContent=l<.6?scramble(Math.floor(l/.6*16),HASH[i]):HASH[i]+' ✓';
+      var bx=D.x-((arena.clientWidth)*.5)+(arena.clientWidth*.5)*0;ctx.__beam=(l<.6?l/.6:1)}
+    else{
+      VMS.forEach(function(v,k){var pos2=3-k;flN.push(v[0]);if(pos2<i)setR(k,'running','green',false,'run');else if(pos2===i){var live=l>=.5;setR(k,live?'running':'starting',live?'green':'amber',true,live?'run':'off');var key2=100+i*10+(live?1:0);if(key2!==lastRing){lastRing=key2;var o3=pos(k);ring(o3.x-20,o3.y,live?colG:colAm)}}else setR(k,'off','',false,'off')});
+      lvl.style.height='100%';dp.textContent='100%';hst.textContent=p>.8?'All backed up ✓':'Restarting '+VMS[3-i][0];hs.textContent='—';hh.textContent='4 of 4 verified ✓'}
+    if(s<3)ctx.__beam=0;
+    var fk=flN.join(',');if(fk!==flsC){flsC=fk;fls.innerHTML=flN.map(function(n){return'<span>'+n+'</span>'}).join('')}
+    /* canvas effects */
+    ctx.clearRect(0,0,W,H);var dayM=document.documentElement.getAttribute('data-theme')==='day';ctx.globalCompositeOperation=dayM?'source-over':'lighter';
+    for(var n=P.length-1;n>=0;n--){var a=P[n];a.u+=dt*a.sp*1.1;if(a.u>=1){P.splice(n,1);continue}
+      var e=a.u,ex=a.x+(a.tx-a.x)*e,ey=a.y+(a.ty-a.y)*e+Math.sin(e*6.28+a.j)*10*(1-e);
+      var e2=Math.max(e-.07,0),sx=a.x+(a.tx-a.x)*e2,sy=a.y+(a.ty-a.y)*e2+Math.sin(e2*6.28+a.j)*10*(1-e2);
+      var g=ctx.createLinearGradient(sx,sy,ex,ey);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,e<.5?colA:colB);
+      ctx.strokeStyle=g;ctx.lineWidth=dayM?3:2.6;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(ex,ey);ctx.stroke();
+      ctx.fillStyle=dayM?colB:'#fff';ctx.beginPath();ctx.arc(ex,ey,2.4,0,6.28);ctx.fill()}
+    for(var m=R.length-1;m>=0;m--){var r=R[m];r.t+=dt*1.4;if(r.t>=1){R.splice(m,1);continue}ctx.strokeStyle=r.c;ctx.globalAlpha=1-r.t;ctx.lineWidth=2;ctx.beginPath();ctx.arc(r.x,r.y,8+r.t*46,0,6.28);ctx.stroke();ctx.globalAlpha=1}
+    if(ctx.__beam>0){var bxp=W*.06+ctx.__beam*(W*.88);var bg=ctx.createLinearGradient(bxp-70,0,bxp,0);bg.addColorStop(0,'rgba(0,0,0,0)');bg.addColorStop(1,colA);ctx.fillStyle=bg;ctx.globalAlpha=.55;ctx.fillRect(bxp-70,0,70,H);ctx.globalAlpha=1;ctx.fillStyle=dayM?colA:'#fff';ctx.fillRect(bxp-1,0,2,H)}
+    ctx.globalCompositeOperation='source-over';
+    requestAnimationFrame(demo)}
+  requestAnimationFrame(demo);})();
+</script>
+</body>
+</html>
