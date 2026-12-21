@@ -186,7 +186,7 @@ public class WizardForm : Form
         foreach (var v in _s.Vms.OrderBy(v => v.Unregistered).ThenBy(v => v.Order).ThenBy(v => v.Name))
         {
             bool tick = keepTicks.TryGetValue(v.Id, out var k) ? k : v.State == VmState.Protected;
-            int i = _grid.Rows.Add(tick, v.Name, v.Unregistered ? "Found on disk" : "Shared (VMware)", "...", v.State.ToString(), "");
+            int i = _grid.Rows.Add(tick, v.Name, v.Unregistered ? "Found on disk" : v.Id.StartsWith("[") ? "Shared (VMware)" : "My Computer (Workstation)", "...", v.State.ToString(), "");
             var row = _grid.Rows[i]; row.Tag = v;
             var info = new List<string>();
             if (v.State == VmState.New) info.Add(v.FirstBackupDone ? "NEW - backed up once, please decide" : "NEW - gets one safety backup");
@@ -596,6 +596,7 @@ public class ScanDialog : Form
         _s.Save(); DialogResult = DialogResult.OK; Close();
     }
 }
+
 
 
 

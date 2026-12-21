@@ -90,6 +90,7 @@ public class AppSettings
     public EmailSettings Email { get; set; } = new();
     public ScheduleSettings Schedule { get; set; } = new();
     public TraySettings Tray { get; set; } = new();
+    public bool UseSharedHost { get; set; } = true;   // also ask the Workstation Server (shared VMs); if it does not answer, only local library VMs are used
 
     static AppSettings? _shared;
     static readonly object SaveLock = new();
@@ -148,4 +149,5 @@ public static class Secret
         catch { return ""; }
     }
 }
+
 

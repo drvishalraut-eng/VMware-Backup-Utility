@@ -160,6 +160,9 @@ public static class LogDump
         var pd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "VMware", "VMware Workstation");
         sb.AppendLine($"==== {pd} ====");
         sb.AppendLine(Safe(() => Directory.Exists(pd) ? string.Join(Environment.NewLine, Directory.EnumerateFileSystemEntries(pd).Take(60).Select(f => "   " + Path.GetFileName(f))) : "(folder does not exist)"));
+        var inv = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VMware", "inventory.vmls");
+        sb.AppendLine($"---- {inv} ----"); sb.AppendLine(Safe(() => File.Exists(inv) ? Tail(inv, 12000) : "(not found)"));
+        sb.AppendLine("VMs the app finds in the local library: " + Safe(() => string.Join(" ; ", Vmrun.LocalInventory())));
         foreach (var rel in new[] { @"hostd\datastores.xml", @"hostd\vmInventory.xml", @"hostd\vmAutoStart.xml" })
         {
             var f = Path.Combine(pd, rel);
@@ -211,4 +214,5 @@ public static class LogDump
         finally { if (button != null && !button.IsDisposed) { button.Enabled = true; button.Text = old ?? button.Text; } }
     }
 }
+
 

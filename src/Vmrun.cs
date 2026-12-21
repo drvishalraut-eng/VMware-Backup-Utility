@@ -11,8 +11,11 @@ public class Vmrun
     readonly RunLogger _log;
     public Vmrun(AppSettings s, RunLogger log) { _s = s; _log = log; }
 
-    public (int Code, string Output) Exec(IEnumerable<string> cmd, int timeoutSec = 120, bool quiet = false)
+    public (int Code, string Output) Exec(IEnumerable<string> cmd, int timeoutSec = 120, bool quiet = false, bool? local = null)
     {
+        var cmdList = cmd.ToList();
+        // VMs of the "My Computer" library are plain paths and are driven in local Workstation mode (-T ws); "[datastore] x/x.vmx" ids are shared VMs
+        bool isLocal = local ?? cmdList.Skip(1).Any(a => a.EndsWith(".vmx", StringComparison.OrdinalIgnoreCase) && !a.StartsWith("["));
         var psi = new ProcessStartInfo(_s.VmrunPath)
         {
             RedirectStandardOutput = true, RedirectStandardError = true,
@@ -20,14 +23,19 @@ public class Vmrun
         };
         var shown = new List<string>();
         void Add(string a, string? mask = null) { psi.ArgumentList.Add(a); shown.Add(mask ?? a); }
-        Add("-T"); Add("ws-shared"); Add("-h"); Add(_s.HostUrl);
-        if (!string.IsNullOrEmpty(_s.HostUser))
+        if (isLocal) { Add("-T"); Add("ws"); }
+        else
         {
-            Add("-u"); Add(_s.HostUser);
-            Add("-p"); Add(Secret.Unprotect(_s.HostPasswordEnc), "********");
+            Add("-T"); Add("ws-shared"); Add("-h"); Add(_s.HostUrl);
+            if (!string.IsNullOrEmpty(_s.HostUser))
+            {
+                Add("-u"); Add(_s.HostUser);
+                Add("-p"); Add(Secret.Unprotect(_s.HostPasswordEnc), "********");
+            }
         }
-        foreach (var c in cmd) Add(c, c.Contains(' ') ? $"\"{c}\"" : c);
-        if (!quiet) _log.Log("vmrun " + string.Join(' ', shown.Skip(4)));
+        int skip = isLocal ? 2 : 4;
+        foreach (var c in cmdList) Add(c, c.Contains(' ') ? $"\"{c}\"" : c);
+        if (!quiet) _log.Log("vmrun " + string.Join(' ', shown.Skip(skip)));
 
         using var p = new Process { StartInfo = psi };
         var sb = new StringBuilder();
@@ -48,24 +56,84 @@ public class Vmrun
     static IEnumerable<string> ParseVmx(string output) =>
         output.Split('\n').Select(l => l.Trim()).Where(l => l.EndsWith(".vmx", StringComparison.OrdinalIgnoreCase));
 
+    static DateTime _sharedDownUntil = DateTime.MinValue;
+    string? _sharedNote;
+    /// <summary>Why the shared-VM host could not be used (null when it works or is switched off).</summary>
+    public string? SharedProblem => _sharedNote;
+
+    bool SharedUsable => _s.UseSharedHost && DateTime.Now >= _sharedDownUntil;
+
+    List<string>? TryShared(string verb)
+    {
+        if (!SharedUsable) return null;
+        var (c, o) = Exec(new[] { verb }, 20, quiet: true, local: false);
+        if (c != 0)
+        {
+            _sharedNote = $"shared VM host not reachable (exit {c}): " + (string.IsNullOrWhiteSpace(o) ? "no answer" : o.Replace("\r", "").Replace("\n", " | "));
+            _sharedDownUntil = DateTime.Now.AddMinutes(10);     // do not wait 20 s on every call
+            _log.Log("vmrun " + verb + " (shared): " + _sharedNote + "  - using local Workstation VMs only for the next 10 minutes");
+            return null;
+        }
+        return ParseVmx(o).ToList();
+    }
+
+    /// <summary>Running VMs: shared ones (if the host answers) plus the ones of the local Workstation library.</summary>
     public List<string> ListRunning()
     {
-        var (c, o) = Exec(new[] { "list" }, 60, quiet: true);
-        if (c != 0) throw new InvalidOperationException($"vmrun list failed (exit {c}): " + (string.IsNullOrWhiteSpace(o) ? "no output" : o));
-        var l = ParseVmx(o).ToList();
+        var all = new List<string>();
+        var shared = TryShared("list"); if (shared != null) all.AddRange(shared);
+        var (c, o) = Exec(new[] { "list" }, 40, quiet: true, local: true);
+        if (c != 0)
+        {
+            if (shared == null) throw new InvalidOperationException($"vmrun list failed (exit {c}): " + (string.IsNullOrWhiteSpace(o) ? "no output" : o) + (_sharedNote != null ? "  |  " + _sharedNote : ""));
+            _log.Log($"vmrun -T ws list failed (exit {c}): {o}");
+        }
+        else all.AddRange(ParseVmx(o));
+        var l = all.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (l.Count == 0 && !o.Contains("Total running VMs: 0")) _log.Log("vmrun list returned no .vmx lines. Raw answer: " + (string.IsNullOrWhiteSpace(o) ? "(empty)" : o.Replace("\r", "").Replace("\n", " | ")));
         return l;
     }
 
+    /// <summary>Registered VMs: shared ones plus every VM in Workstation's own library (its inventory file, read for all user profiles).</summary>
     public List<string> ListRegistered()
     {
-        var (c, o) = Exec(new[] { "listRegisteredVM" }, 60, quiet: true);
-        if (c != 0) { _log.Log($"vmrun listRegisteredVM not usable (exit {c}): " + (string.IsNullOrWhiteSpace(o) ? "no output" : o.Replace("\r", "").Replace("\n", " | "))); return new List<string>(); }   // optional: not every build supports it
-        var l = ParseVmx(o).ToList();
-        if (l.Count == 0 && !o.Contains("Total registered VMs: 0")) _log.Log("vmrun listRegisteredVM returned no .vmx lines. Raw answer: " + (string.IsNullOrWhiteSpace(o) ? "(empty)" : o.Replace("\r", "").Replace("\n", " | ")));
-        return l;
+        var all = new List<string>();
+        var shared = TryShared("listRegisteredVM"); if (shared != null) all.AddRange(shared);
+        try { all.AddRange(LocalInventory()); } catch (Exception ex) { _log.Log("could not read Workstation inventory: " + ex.Message); }
+        return all.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    /// <summary>VMs listed in %APPDATA%\VMware\inventory.vmls of every profile (My Computer library).</summary>
+    public static List<string> LocalInventory()
+    {
+        var res = new List<string>();
+        var files = new List<string>();
+        var own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VMware", "inventory.vmls");
+        if (File.Exists(own)) files.Add(own);
+        try
+        {
+            var users = Path.Combine(Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)) ?? @"C:\", "Users");
+            foreach (var u in Directory.GetDirectories(users))
+            {
+                var f = Path.Combine(u, "AppData", "Roaming", "VMware", "inventory.vmls");
+                if (File.Exists(f) && !files.Contains(f, StringComparer.OrdinalIgnoreCase)) files.Add(f);
+            }
+        }
+        catch { }
+        foreach (var f in files)
+            try
+            {
+                foreach (var line in File.ReadAllLines(f))
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(line, @"^\s*vmlist\d+\.config\s*=\s*""(?<p>[^""]+)""", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (!m.Success) continue;
+                    var p = m.Groups["p"].Value.Replace(@"\\", @"\");
+                    if (p.EndsWith(".vmx", StringComparison.OrdinalIgnoreCase) && Path.IsPathRooted(p) && !p.StartsWith("[")) res.Add(p);
+                }
+            }
+            catch { }
+        return res;
+    }
     public bool IsRunning(string id) =>
         ListRunning().Any(r => string.Equals(r, id, StringComparison.OrdinalIgnoreCase));
 
@@ -116,6 +184,10 @@ public class Vmrun
         catch { return false; }
     }
 }
+
+
+
+
 
 
 
